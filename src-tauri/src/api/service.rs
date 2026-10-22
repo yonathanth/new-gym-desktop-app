@@ -1,0 +1,138 @@
+use serde::Deserialize;
+use tauri::State;
+
+use crate::service::service::{create_service, delete_service, list_services, update_service, count_service_categories, CreateServiceInput, ServiceDto, UpdateServiceInput, ServiceCategoryCountDto};
+use crate::service::ServiceContext;
+use crate::service::audit;
+use super::error::ApiError;
+
+#[derive(Debug, Deserialize)]
+pub struct ListParams {
+    pub limit: Option<i64>,
+    pub offset: Option<i64>,
+}
+
+#[tauri::command]
+pub async fn api_service_create(
+    svc: State<'_, ServiceContext>,
+    input: CreateServiceInput,
+) -> Result<ServiceDto, ApiError> {
+    let created = create_service(&svc.repo, input)
+        .await
+        .map_err(ApiError::from)?;
+    audit::log(
+        &svc,
+        audit::AREA_SERVICE,
+        "create",
+        "service",
+        created.id,
+        match created.group_size {
+            Some(n) => format!(
+                "Added group plan '{}' for {} people at {} ({})",
+                created.name,
+                n,
+                created.price,
+                if created.group_pricing.as_deref() == Some("per_person") { "per person" } else { "for the group" }
+            ),
+            None => format!("Added service '{}' at {}", created.name, created.price),
+        },
+    )
+    .await;
+    Ok(created)
+}
+
+#[tauri::command]
+pub async fn api_service_list(
+    svc: State<'_, ServiceContext>,
+    params: Option<ListParams>,
+) -> Result<Vec<ServiceDto>, ApiError> {
+    let (limit, offset) = match params {
+        Some(p) => (p.limit, p.offset),
+        None => (None, None),
+    };
+    list_services(&svc.repo, limit, offset).await.map_err(ApiError::from)
+}
+
+#[tauri::command]
+pub async fn api_service_update(
+    svc: State<'_, ServiceContext>,
+    id: i64,
+    input: UpdateServiceInput,
+) -> Result<ServiceDto, ApiError> {
+    let before = crate::repository::service::get_service_by_id(&svc.repo.pool, id)
+        .await
+        .ok();
+    let updated = update_service(&svc.repo, id, input)
+        .await
+        .map_err(ApiError::from)?;
+    // Price changes are the ones worth finding later.
+    let price_note = match before.as_ref() {
+        Some(b) if (b.price - updated.price).abs() > f64::EPSILON => {
+            format!(", price {} to {}", b.price, updated.price)
+        }
+        _ => String::new(),
+    };
+    // Group settings decide how many people a plan takes and how it is charged, so a
+    // change to them is spelled out like a price change.
+    let describe = |size: Option<i64>, pricing: Option<&str>| match size {
+        Some(n) => format!(
+            "group of {} ({})",
+            n,
+            if pricing == Some("per_person") { "per person" } else { "for the group" }
+        ),
+        None => "individual".to_string(),
+    };
+    let group_note = match before.as_ref() {
+        Some(b) if b.group_size != updated.group_size || b.group_pricing != updated.group_pricing => format!(
+            ", {} to {}",
+            describe(b.group_size, b.group_pricing.as_deref()),
+            describe(updated.group_size, updated.group_pricing.as_deref())
+        ),
+        _ => String::new(),
+    };
+    audit::log(
+        &svc,
+        audit::AREA_SERVICE,
+        "update",
+        "service",
+        id,
+        format!("Edited service '{}'{}{}", updated.name, price_note, group_note),
+    )
+    .await;
+    Ok(updated)
+}
+
+#[tauri::command]
+pub async fn api_service_delete(
+    svc: State<'_, ServiceContext>,
+    id: i64,
+) -> Result<u64, ApiError> {
+    let before = crate::repository::service::get_service_by_id(&svc.repo.pool, id)
+        .await
+        .ok();
+    let affected = delete_service(&svc.repo, id).await.map_err(ApiError::from)?;
+    if affected > 0 {
+        audit::log(
+            &svc,
+            audit::AREA_SERVICE,
+            "delete",
+            "service",
+            id,
+            match before {
+                Some(sv) => format!("Deleted service '{}'", sv.name),
+                None => format!("Deleted service #{}", id),
+            },
+        )
+        .await;
+    }
+    Ok(affected)
+}
+
+#[tauri::command]
+pub async fn api_service_category_counts(
+    svc: State<'_, ServiceContext>,
+) -> Result<Vec<ServiceCategoryCountDto>, ApiError> {
+    count_service_categories(&svc.repo).await.map_err(ApiError::from)
+}
+
+

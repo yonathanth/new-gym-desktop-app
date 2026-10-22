@@ -1,0 +1,194 @@
+use chrono::{DateTime, Utc};
+use serde::Serialize;
+use sqlx::{FromRow, Row, SqlitePool};
+
+use crate::repository::settings;
+
+/// SMS config as stored in the single system_settings row.
+#[derive(Debug, Clone, Serialize)]
+pub struct SmsConfigRecord {
+    pub sms_afro_token: Option<String>,
+    pub sms_sender_name: Option<String>,
+    pub sms_identifier_id: Option<String>,
+    pub sms_auto_send_enabled: i64,
+    pub sms_reminder_days: Option<String>,
+    pub sms_renewal_template: Option<String>,
+    pub sms_registration_template: Option<String>,
+    pub sms_renewal_thank_you_template: Option<String>,
+    pub sms_measurement_progress_template: Option<String>,
+}
+
+pub async fn get_sms_config(pool: &SqlitePool) -> Result<SmsConfigRecord, sqlx::Error> {
+    let settings_row = settings::get_or_init(pool).await?;
+    let row = sqlx::query(
+        "SELECT sms_afro_token, sms_sender_name, sms_identifier_id, sms_auto_send_enabled, sms_reminder_days, sms_renewal_template, sms_registration_template, sms_renewal_thank_you_template, sms_measurement_progress_template FROM system_settings WHERE id = ?",
+    )
+    .bind(settings_row.id)
+    .fetch_one(pool)
+    .await?;
+
+    Ok(SmsConfigRecord {
+        sms_afro_token: row.get("sms_afro_token"),
+        sms_sender_name: row.get("sms_sender_name"),
+        sms_identifier_id: row.get("sms_identifier_id"),
+        sms_auto_send_enabled: row
+            .get::<Option<i64>, _>("sms_auto_send_enabled")
+            .unwrap_or(0),
+        sms_reminder_days: row.get("sms_reminder_days"),
+        sms_renewal_template: row.get("sms_renewal_template"),
+        sms_registration_template: row.get("sms_registration_template"),
+        sms_renewal_thank_you_template: row.get("sms_renewal_thank_you_template"),
+        sms_measurement_progress_template: row.get("sms_measurement_progress_template"),
+    })
+}
+
+/// Update non-token SMS config (token updated separately so we don't clear it when omitted).
+pub async fn update_sms_config(
+    pool: &SqlitePool,
+    sms_sender_name: Option<&str>,
+    sms_identifier_id: Option<&str>,
+    sms_auto_send_enabled: bool,
+    sms_reminder_days: Option<&str>,
+    sms_renewal_template: Option<&str>,
+    sms_registration_template: Option<&str>,
+    sms_renewal_thank_you_template: Option<&str>,
+    sms_measurement_progress_template: Option<&str>,
+) -> Result<(), sqlx::Error> {
+    let settings_row = settings::get_or_init(pool).await?;
+    let result = sqlx::query(
+        "UPDATE system_settings SET sms_sender_name = ?, sms_identifier_id = ?, sms_auto_send_enabled = ?, sms_reminder_days = ?, sms_renewal_template = ?, sms_registration_template = ?, sms_renewal_thank_you_template = ?, sms_measurement_progress_template = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+    )
+    .bind(sms_sender_name)
+    .bind(sms_identifier_id)
+    .bind(if sms_auto_send_enabled { 1i64 } else { 0 })
+    .bind(sms_reminder_days)
+    .bind(sms_renewal_template)
+    .bind(sms_registration_template)
+    .bind(sms_renewal_thank_you_template)
+    .bind(sms_measurement_progress_template)
+    .bind(settings_row.id)
+    .execute(pool)
+    .await?;
+    if result.rows_affected() == 0 {
+        return Err(sqlx::Error::RowNotFound);
+    }
+    Ok(())
+}
+
+/// Update SMS API token only (call when user explicitly sets/changes token).
+pub async fn update_sms_token(
+    pool: &SqlitePool,
+    sms_afro_token: Option<&str>,
+) -> Result<(), sqlx::Error> {
+    let settings_row = settings::get_or_init(pool).await?;
+    let result = sqlx::query("UPDATE system_settings SET sms_afro_token = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?")
+        .bind(sms_afro_token)
+        .bind(settings_row.id)
+        .execute(pool)
+        .await?;
+    if result.rows_affected() == 0 {
+        return Err(sqlx::Error::RowNotFound);
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct SmsMessageRecord {
+    pub id: i64,
+    pub message_id: Option<String>,
+    pub member_id: Option<i64>,
+    pub phone_number: String,
+    pub message: String,
+    pub status: String,
+    pub campaign_id: Option<String>,
+    pub sent_at: Option<String>,
+    pub delivered_at: Option<String>,
+    pub error_message: Option<String>,
+    pub created_at: String,
+}
+
+pub async fn insert_sms_message(
+    pool: &SqlitePool,
+    message_id: Option<&str>,
+    member_id: Option<i64>,
+    phone_number: &str,
+    message: &str,
+    status: &str,
+    campaign_id: Option<&str>,
+    sent_at: Option<DateTime<Utc>>,
+    error_message: Option<&str>,
+) -> Result<i64, sqlx::Error> {
+    let sent_at_str = sent_at.map(|t| t.to_rfc3339());
+    let result = sqlx::query(
+        "INSERT INTO sms_message (message_id, member_id, phone_number, message, status, campaign_id, sent_at, error_message) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(message_id)
+    .bind(member_id)
+    .bind(phone_number)
+    .bind(message)
+    .bind(status)
+    .bind(campaign_id)
+    .bind(sent_at_str.as_deref())
+    .bind(error_message)
+    .execute(pool)
+    .await?;
+    Ok(result.last_insert_rowid())
+}
+
+pub async fn list_sms_messages(
+    pool: &SqlitePool,
+    created_after: Option<DateTime<Utc>>,
+    limit: i64,
+    offset: i64,
+) -> Result<Vec<SmsMessageRecord>, sqlx::Error> {
+    let limit = limit.clamp(1, 500);
+    let offset = offset.max(0);
+
+    let query = if let Some(cutoff) = created_after {
+        sqlx::query_as::<_, SmsMessageRecord>(
+            "SELECT id, message_id, member_id, phone_number, message, status, campaign_id, sent_at, delivered_at, error_message, created_at FROM sms_message WHERE created_at >= ? ORDER BY created_at DESC LIMIT ? OFFSET ?",
+        )
+        .bind(cutoff.to_rfc3339())
+        .bind(limit)
+        .bind(offset)
+    } else {
+        sqlx::query_as::<_, SmsMessageRecord>(
+            "SELECT id, message_id, member_id, phone_number, message, status, campaign_id, sent_at, delivered_at, error_message, created_at FROM sms_message ORDER BY created_at DESC LIMIT ? OFFSET ?",
+        )
+        .bind(limit)
+        .bind(offset)
+    };
+
+    let rows = query.fetch_all(pool).await?;
+    Ok(rows)
+}
+
+pub async fn get_sms_message_by_id(
+    pool: &SqlitePool,
+    id: i64,
+) -> Result<Option<SmsMessageRecord>, sqlx::Error> {
+    let row = sqlx::query_as::<_, SmsMessageRecord>(
+        "SELECT id, message_id, member_id, phone_number, message, status, campaign_id, sent_at, delivered_at, error_message, created_at FROM sms_message WHERE id = ?",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row)
+}
+
+pub async fn count_sms_messages(
+    pool: &SqlitePool,
+    created_after: Option<DateTime<Utc>>,
+) -> Result<i64, sqlx::Error> {
+    let count: (i64,) = if let Some(cutoff) = created_after {
+        sqlx::query_as("SELECT COUNT(*) FROM sms_message WHERE created_at >= ?")
+            .bind(cutoff.to_rfc3339())
+            .fetch_one(pool)
+            .await?
+    } else {
+        sqlx::query_as("SELECT COUNT(*) FROM sms_message")
+            .fetch_one(pool)
+            .await?
+    };
+    Ok(count.0)
+}

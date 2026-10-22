@@ -1,0 +1,16 @@
+/** @type {import('tailwindcss').Config} */
+export default {
+  darkMode: "class",
+  content: ["./index.html", "./src/**/*.{ts,tsx,js,jsx}"],
+  theme: {
+    extend: {
+      colors: {
+        primary: "#2596BE",
+      },
+      borderRadius: {
+        xl: "12px",
+      },
+    },
+  },
+  plugins: [],
+};

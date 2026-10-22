@@ -1,0 +1,917 @@
+use serde::{Deserialize, Serialize};
+use chrono::{DateTime, Utc};
+
+use crate::repository::{financial as repo, RepositoryContext};
+
+#[derive(Debug, Serialize)]
+pub struct TransactionDto {
+    pub id: i64,
+    pub transaction_type: String,
+    pub amount: f64,
+    pub transaction_date: DateTime<Utc>,
+    pub description: String,
+    pub member_id: Option<i64>,
+    pub service_id: Option<i64>,
+    pub payment_method_id: Option<i64>,
+    pub income_category_id: Option<i64>,
+    pub payment_status: String,
+    pub subscription_period_start: Option<DateTime<Utc>>,
+    pub subscription_period_end: Option<DateTime<Utc>>,
+    pub expense_category_id: Option<i64>,
+    pub vendor: Option<String>,
+    pub receipt_url: Option<String>,
+    pub notes: Option<String>,
+    pub reference_transaction_id: Option<i64>,
+    pub original_amount: Option<f64>,
+    pub discount_amount: Option<f64>,
+    pub discount_id: Option<i64>,
+    pub discount_code: Option<String>,
+    pub additional_service_id: Option<i64>,
+    pub usage_service_id: Option<i64>,
+    pub member_group_id: Option<i64>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    // Joined fields for display
+    pub member_name: Option<String>,
+    pub group_name: Option<String>,
+    pub service_name: Option<String>,
+    pub payment_method_name: Option<String>,
+    pub income_category_name: Option<String>,
+    pub expense_category_name: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct PaymentMethodDto {
+    pub id: i64,
+    pub name: String,
+    pub description: Option<String>,
+    pub is_active: bool,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct IncomeCategoryDto {
+    pub id: i64,
+    pub name: String,
+    pub description: Option<String>,
+    pub is_active: bool,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ExpenseCategoryDto {
+    pub id: i64,
+    pub name: String,
+    pub description: Option<String>,
+    pub is_active: bool,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct RevenueSummaryDto {
+    pub total_revenue: f64,
+    pub revenue_by_service: Vec<ServiceRevenue>,
+    pub payment_method_breakdown: Vec<PaymentMethodBreakdown>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ServiceRevenue {
+    pub service_name: String,
+    pub revenue: f64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct PaymentMethodBreakdown {
+    pub method_name: String,
+    pub count: i64,
+    pub total: f64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct PaymentStatusDto {
+    pub expected_amount: f64,
+    pub paid_amount: f64,
+    pub status: String, // "paid", "partial", "unpaid"
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateTransactionInput {
+    pub transaction_type: String,
+    pub amount: f64,
+    pub transaction_date: DateTime<Utc>,
+    pub description: String,
+    pub member_id: Option<i64>,
+    pub service_id: Option<i64>,
+    pub payment_method_id: Option<i64>,
+    pub income_category_id: Option<i64>,
+    pub payment_status: Option<String>,
+    pub subscription_period_start: Option<DateTime<Utc>>,
+    pub subscription_period_end: Option<DateTime<Utc>>,
+    pub expense_category_id: Option<i64>,
+    pub vendor: Option<String>,
+    pub receipt_url: Option<String>,
+    pub notes: Option<String>,
+    pub reference_transaction_id: Option<i64>,
+    pub original_amount: Option<f64>,
+    pub discount_amount: Option<f64>,
+    pub discount_id: Option<i64>,
+    pub discount_code: Option<String>,
+    pub additional_service_id: Option<i64>,
+    pub usage_service_id: Option<i64>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpdateTransactionInput {
+    pub transaction_type: Option<String>,
+    pub amount: Option<f64>,
+    pub transaction_date: Option<DateTime<Utc>>,
+    pub description: Option<String>,
+    pub member_id: Option<i64>,
+    pub service_id: Option<i64>,
+    pub payment_method_id: Option<i64>,
+    pub income_category_id: Option<i64>,
+    pub payment_status: Option<String>,
+    pub subscription_period_start: Option<DateTime<Utc>>,
+    pub subscription_period_end: Option<DateTime<Utc>>,
+    pub expense_category_id: Option<i64>,
+    pub vendor: Option<String>,
+    pub receipt_url: Option<String>,
+    pub notes: Option<String>,
+    pub reference_transaction_id: Option<i64>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct TransactionListParams {
+    pub transaction_type: Option<String>,
+    pub start_date: Option<DateTime<Utc>>,
+    pub end_date: Option<DateTime<Utc>>,
+    pub member_id: Option<i64>,
+    pub service_id: Option<i64>,
+    pub payment_method_id: Option<i64>,
+    pub income_category_id: Option<i64>,
+    pub expense_category_id: Option<i64>,
+    pub sort_by: Option<String>,
+    pub sort_order: Option<String>,
+    pub limit: Option<i64>,
+    pub offset: Option<i64>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreatePaymentMethodInput {
+    pub name: String,
+    pub description: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpdatePaymentMethodInput {
+    pub name: Option<String>,
+    pub description: Option<String>,
+    pub is_active: Option<bool>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateIncomeCategoryInput {
+    pub name: String,
+    pub description: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpdateIncomeCategoryInput {
+    pub name: Option<String>,
+    pub description: Option<String>,
+    pub is_active: Option<bool>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateExpenseCategoryInput {
+    pub name: String,
+    pub description: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpdateExpenseCategoryInput {
+    pub name: Option<String>,
+    pub description: Option<String>,
+    pub is_active: Option<bool>,
+}
+
+#[derive(Debug, thiserror::Error, Serialize)]
+pub enum FinancialError {
+    #[error("validation_failed: {0}")]
+    Validation(String),
+    #[error("not_found")]
+    NotFound,
+    #[error("conflict: {0}")]
+    Conflict(String),
+    #[error("database_error")]
+    Database,
+}
+
+impl From<sqlx::Error> for FinancialError {
+    fn from(e: sqlx::Error) -> Self {
+        match e {
+            sqlx::Error::RowNotFound => FinancialError::NotFound,
+            _ => FinancialError::Database,
+        }
+    }
+}
+
+fn validate_transaction_input(input: &CreateTransactionInput) -> Result<(), FinancialError> {
+    if !["income", "expense", "positive_return", "negative_return"].contains(&input.transaction_type.as_str()) {
+        return Err(FinancialError::Validation(
+            "transaction_type must be 'income', 'expense', 'positive_return', or 'negative_return'".to_string(),
+        ));
+    }
+    
+    if input.amount <= 0.0 {
+        return Err(FinancialError::Validation(
+            "amount must be greater than 0".to_string(),
+        ));
+    }
+    
+    if input.description.trim().is_empty() {
+        return Err(FinancialError::Validation(
+            "description is required".to_string(),
+        ));
+    }
+    
+    // Payment status validation only applies to income transactions
+    if input.transaction_type == "income" {
+        if let Some(status) = &input.payment_status {
+            if !["paid", "pending", "cancelled", "refunded"].contains(&status.as_str()) {
+                return Err(FinancialError::Validation(
+                    "payment_status must be one of: paid, pending, cancelled, refunded".to_string(),
+                ));
+            }
+        }
+    }
+
+    // For return transactions, reference_transaction_id must point to an existing transaction
+    if input.transaction_type == "positive_return" || input.transaction_type == "negative_return" {
+        match input.reference_transaction_id {
+            None => {
+                return Err(FinancialError::Validation(
+                    "reference_transaction_id is required for return transactions".to_string(),
+                ));
+            }
+            Some(id) => {
+                if id <= 0 {
+                    return Err(FinancialError::Validation(
+                        "reference_transaction_id must be a positive integer".to_string(),
+                    ));
+                }
+            }
+        }
+    }
+    
+    Ok(())
+}
+
+#[allow(dead_code)]
+fn transaction_record_to_dto(rec: repo::TransactionRecord) -> TransactionDto {
+    TransactionDto {
+        id: rec.id,
+        transaction_type: rec.transaction_type,
+        amount: rec.amount,
+        transaction_date: rec.transaction_date,
+        description: rec.description,
+        member_id: rec.member_id,
+        service_id: rec.service_id,
+        payment_method_id: rec.payment_method_id,
+        income_category_id: rec.income_category_id,
+        payment_status: rec.payment_status,
+        subscription_period_start: rec.subscription_period_start,
+        subscription_period_end: rec.subscription_period_end,
+        expense_category_id: rec.expense_category_id,
+        vendor: rec.vendor,
+        receipt_url: rec.receipt_url,
+        notes: rec.notes,
+        reference_transaction_id: rec.reference_transaction_id,
+        original_amount: rec.original_amount,
+        discount_amount: rec.discount_amount,
+        discount_id: rec.discount_id,
+        discount_code: rec.discount_code,
+        additional_service_id: rec.additional_service_id,
+        usage_service_id: rec.usage_service_id,
+        member_group_id: rec.member_group_id,
+        created_at: rec.created_at,
+        updated_at: rec.updated_at,
+        // These will be populated by joins in list queries
+        member_name: None,
+        group_name: None,
+        service_name: None,
+        payment_method_name: None,
+        income_category_name: None,
+        expense_category_name: None,
+    }
+}
+
+fn transaction_with_joins_to_dto(rec: repo::TransactionWithJoins) -> TransactionDto {
+    TransactionDto {
+        id: rec.id,
+        transaction_type: rec.transaction_type,
+        amount: rec.amount,
+        transaction_date: rec.transaction_date,
+        description: rec.description,
+        member_id: rec.member_id,
+        service_id: rec.service_id,
+        payment_method_id: rec.payment_method_id,
+        income_category_id: rec.income_category_id,
+        payment_status: rec.payment_status,
+        subscription_period_start: rec.subscription_period_start,
+        subscription_period_end: rec.subscription_period_end,
+        expense_category_id: rec.expense_category_id,
+        vendor: rec.vendor,
+        receipt_url: rec.receipt_url,
+        notes: rec.notes,
+        reference_transaction_id: rec.reference_transaction_id,
+        original_amount: rec.original_amount,
+        discount_amount: rec.discount_amount,
+        discount_id: rec.discount_id,
+        discount_code: rec.discount_code,
+        additional_service_id: rec.additional_service_id,
+        usage_service_id: rec.usage_service_id,
+        member_group_id: rec.member_group_id,
+        created_at: rec.created_at,
+        updated_at: rec.updated_at,
+        // Populate from joined data
+        member_name: rec.member_name,
+        group_name: rec.group_name,
+        service_name: rec.service_name,
+        payment_method_name: rec.payment_method_name,
+        income_category_name: rec.income_category_name,
+        expense_category_name: rec.expense_category_name,
+    }
+}
+
+pub async fn create_transaction(
+    repo_ctx: &RepositoryContext,
+    input: CreateTransactionInput,
+) -> Result<TransactionDto, FinancialError> {
+    // Validate basic fields
+    validate_transaction_input(&input)?;
+
+    // For return transactions, ensure the referenced transaction actually exists
+    if input.transaction_type == "positive_return" || input.transaction_type == "negative_return" {
+        if let Some(ref_id) = input.reference_transaction_id {
+            // Load the referenced transaction; map RowNotFound into a clear validation error
+            let ref_tx = repo::get_transaction_by_id(&repo_ctx.pool, ref_id)
+                .await
+                .map_err(|_| {
+                    FinancialError::Validation(format!(
+                        "Referenced transaction with id {} does not exist",
+                        ref_id
+                    ))
+                })?;
+
+            // Enforce type pairing rules:
+            // - positive_return can only reference an expense
+            // - negative_return can only reference an income
+            if input.transaction_type == "positive_return" && ref_tx.transaction_type != "expense" {
+                return Err(FinancialError::Validation(
+                    "positive_return can only reference an 'expense' transaction".to_string(),
+                ));
+            }
+            if input.transaction_type == "negative_return" && ref_tx.transaction_type != "income" {
+                return Err(FinancialError::Validation(
+                    "negative_return can only reference an 'income' transaction".to_string(),
+                ));
+            }
+
+            // Returns against one record can never add up to more than the record.
+            let (already,): (f64,) = sqlx::query_as(
+                "SELECT CAST(COALESCE(SUM(amount), 0) AS REAL) FROM \"transaction\" \
+                  WHERE reference_transaction_id = ? AND transaction_type IN ('positive_return', 'negative_return')",
+            )
+            .bind(ref_id)
+            .fetch_one(&repo_ctx.pool)
+            .await?;
+            let remaining = ref_tx.amount - already;
+            if input.amount > remaining + 0.005 {
+                return Err(FinancialError::Validation(format!(
+                    "Only {:.2} ETB of this record can still be reversed ({:.2} already reversed)",
+                    remaining.max(0.0),
+                    already
+                )));
+            }
+        }
+    }
+    
+    let payment_status = input.payment_status.unwrap_or_else(|| "paid".to_string());
+    
+    let rec = repo::insert_transaction(
+        &repo_ctx.pool,
+        &input.transaction_type,
+        input.amount,
+        input.transaction_date,
+        input.description.trim(),
+        input.member_id,
+        input.service_id,
+        input.payment_method_id,
+        input.income_category_id,
+        &payment_status,
+        input.subscription_period_start,
+        input.subscription_period_end,
+        input.expense_category_id,
+        input.vendor.as_deref(),
+        input.receipt_url.as_deref(),
+        input.notes.as_deref(),
+        input.reference_transaction_id,
+        input.original_amount,
+        input.discount_amount,
+        input.discount_id,
+        input.discount_code.as_deref(),
+        input.additional_service_id,
+        input.usage_service_id,
+    )
+    .await?;
+    
+    // Fetch with joins to get the name fields
+    let rec_with_joins = repo::get_transaction_by_id_with_joins(&repo_ctx.pool, rec.id).await?;
+    
+    // Mark for sync
+    let _ = crate::service::sync::mark_for_sync(&repo_ctx.pool, "transaction", rec.id).await;
+    
+    Ok(transaction_with_joins_to_dto(rec_with_joins))
+}
+
+/// Books every payment of one desk action, or none of them.
+///
+/// A charge that comes to nothing (a full discount) has nothing to record and is
+/// skipped, as the ledger only holds positive amounts. If any payment cannot be saved,
+/// the ones already saved for this action are taken back out and the error returned,
+/// so the caller can undo the change the payment was for.
+pub async fn book_payments(
+    repo_ctx: &RepositoryContext,
+    inputs: Vec<CreateTransactionInput>,
+) -> Result<Vec<TransactionDto>, FinancialError> {
+    let mut booked: Vec<TransactionDto> = Vec::new();
+    for input in inputs.into_iter().filter(|i| i.amount > 0.0) {
+        match create_transaction(repo_ctx, input).await {
+            Ok(t) => booked.push(t),
+            Err(e) => {
+                for t in &booked {
+                    let _ = repo::delete_transaction(&repo_ctx.pool, t.id).await;
+                }
+                return Err(e);
+            }
+        }
+    }
+    Ok(booked)
+}
+
+/// What the desk sees when a payment could not be saved and the action was undone.
+pub fn payment_failed_message(e: &FinancialError) -> String {
+    let why = match e {
+        FinancialError::Validation(m) | FinancialError::Conflict(m) => m.clone(),
+        FinancialError::NotFound => "a record it refers to no longer exists".to_string(),
+        FinancialError::Database => "the database refused it".to_string(),
+    };
+    format!("The payment could not be recorded ({}), so nothing was changed. Please try again.", why)
+}
+
+pub async fn get_transaction(
+    repo_ctx: &RepositoryContext,
+    id: i64,
+) -> Result<TransactionDto, FinancialError> {
+    let rec = repo::get_transaction_by_id_with_joins(&repo_ctx.pool, id).await?;
+    Ok(transaction_with_joins_to_dto(rec))
+}
+
+/// The returns (refunds) recorded against one income or expense, oldest first.
+pub async fn list_returns_for(
+    repo_ctx: &RepositoryContext,
+    id: i64,
+) -> Result<Vec<TransactionDto>, FinancialError> {
+    let ids: Vec<(i64,)> = sqlx::query_as(
+        "SELECT id FROM \"transaction\" \
+          WHERE reference_transaction_id = ? AND transaction_type IN ('positive_return', 'negative_return') \
+          ORDER BY transaction_date ASC, id ASC",
+    )
+    .bind(id)
+    .fetch_all(&repo_ctx.pool)
+    .await?;
+    let mut out = Vec::with_capacity(ids.len());
+    for (rid,) in ids {
+        let rec = repo::get_transaction_by_id_with_joins(&repo_ctx.pool, rid).await?;
+        out.push(transaction_with_joins_to_dto(rec));
+    }
+    Ok(out)
+}
+
+pub async fn list_transactions(
+    repo_ctx: &RepositoryContext,
+    params: TransactionListParams,
+) -> Result<Vec<TransactionDto>, FinancialError> {
+    let recs = repo::list_transactions(
+        &repo_ctx.pool,
+        params.transaction_type.as_deref(),
+        params.start_date,
+        params.end_date,
+        params.member_id,
+        params.service_id,
+        params.payment_method_id,
+        params.income_category_id,
+        params.expense_category_id,
+        params.sort_by.as_deref(),
+        params.sort_order.as_deref(),
+        params.limit,
+        params.offset,
+    )
+    .await?;
+    
+    Ok(recs.into_iter().map(transaction_with_joins_to_dto).collect())
+}
+
+pub async fn update_transaction(
+    repo_ctx: &RepositoryContext,
+    id: i64,
+    input: UpdateTransactionInput,
+) -> Result<TransactionDto, FinancialError> {
+    // Validate if transaction_type is being updated
+    if let Some(ref tt) = input.transaction_type {
+        if !["income", "expense", "positive_return", "negative_return"].contains(&tt.as_str()) {
+            return Err(FinancialError::Validation(
+                "transaction_type must be 'income', 'expense', 'positive_return', or 'negative_return'".to_string(),
+            ));
+        }
+    }
+    
+    if let Some(amount) = input.amount {
+        if amount <= 0.0 {
+            return Err(FinancialError::Validation(
+                "amount must be greater than 0".to_string(),
+            ));
+        }
+    }
+    
+    repo::update_transaction(
+        &repo_ctx.pool,
+        id,
+        input.transaction_type.as_deref(),
+        input.amount,
+        input.transaction_date,
+        input.description.as_deref().map(|d| d.trim()),
+        input.member_id,
+        input.service_id,
+        input.payment_method_id,
+        input.income_category_id,
+        input.payment_status.as_deref(),
+        input.subscription_period_start,
+        input.subscription_period_end,
+        input.expense_category_id,
+        input.vendor.as_deref(),
+        input.receipt_url.as_deref(),
+        input.notes.as_deref(),
+        input.reference_transaction_id,
+    )
+    .await?;
+    
+    // Fetch with joins to get the name fields
+    let rec = repo::get_transaction_by_id_with_joins(&repo_ctx.pool, id).await?;
+    
+    // Mark for sync
+    let _ = crate::service::sync::mark_for_sync(&repo_ctx.pool, "transaction", id).await;
+    
+    Ok(transaction_with_joins_to_dto(rec))
+}
+
+pub async fn delete_transaction(
+    repo_ctx: &RepositoryContext,
+    id: i64,
+) -> Result<(), FinancialError> {
+    let affected = repo::delete_transaction(&repo_ctx.pool, id).await?;
+    if affected == 0 {
+        return Err(FinancialError::NotFound);
+    }
+    Ok(())
+}
+
+// Payment Method operations
+pub async fn list_payment_methods(
+    repo_ctx: &RepositoryContext,
+    include_inactive: bool,
+) -> Result<Vec<PaymentMethodDto>, FinancialError> {
+    let recs = repo::list_payment_methods(&repo_ctx.pool, include_inactive).await?;
+    Ok(recs
+        .into_iter()
+        .map(|r| PaymentMethodDto {
+            id: r.id,
+            name: r.name,
+            description: r.description,
+            is_active: r.is_active != 0,
+            created_at: r.created_at,
+            updated_at: r.updated_at,
+        })
+        .collect())
+}
+
+pub async fn create_payment_method(
+    repo_ctx: &RepositoryContext,
+    input: CreatePaymentMethodInput,
+) -> Result<PaymentMethodDto, FinancialError> {
+    if input.name.trim().is_empty() {
+        return Err(FinancialError::Validation("name is required".to_string()));
+    }
+    
+    let rec = repo::insert_payment_method(
+        &repo_ctx.pool,
+        input.name.trim(),
+        input.description.as_deref().map(|d| d.trim()),
+    )
+    .await?;
+    
+    Ok(PaymentMethodDto {
+        id: rec.id,
+        name: rec.name,
+        description: rec.description,
+        is_active: rec.is_active != 0,
+        created_at: rec.created_at,
+        updated_at: rec.updated_at,
+    })
+}
+
+pub async fn update_payment_method(
+    repo_ctx: &RepositoryContext,
+    id: i64,
+    input: UpdatePaymentMethodInput,
+) -> Result<PaymentMethodDto, FinancialError> {
+    if let Some(ref name) = input.name {
+        if name.trim().is_empty() {
+            return Err(FinancialError::Validation("name cannot be empty".to_string()));
+        }
+    }
+    
+    let rec = repo::update_payment_method(
+        &repo_ctx.pool,
+        id,
+        input.name.as_deref().map(|n| n.trim()),
+        input.description.as_deref().map(|d| d.trim()),
+        input.is_active.map(|ia| if ia { 1 } else { 0 }),
+    )
+    .await?;
+    
+    Ok(PaymentMethodDto {
+        id: rec.id,
+        name: rec.name,
+        description: rec.description,
+        is_active: rec.is_active != 0,
+        created_at: rec.created_at,
+        updated_at: rec.updated_at,
+    })
+}
+
+pub async fn delete_payment_method(
+    repo_ctx: &RepositoryContext,
+    id: i64,
+) -> Result<(), FinancialError> {
+    let in_use = repo::count_transactions_with_payment_method(&repo_ctx.pool, id).await?;
+    if in_use > 0 {
+        return Err(FinancialError::Conflict(
+            "Payment method is used by existing transactions".to_string(),
+        ));
+    }
+    let affected = repo::delete_payment_method(&repo_ctx.pool, id).await?;
+    if affected == 0 {
+        return Err(FinancialError::NotFound);
+    }
+    Ok(())
+}
+
+// Income Category operations
+pub async fn list_income_categories(
+    repo_ctx: &RepositoryContext,
+    include_inactive: bool,
+) -> Result<Vec<IncomeCategoryDto>, FinancialError> {
+    let recs = repo::list_income_categories(&repo_ctx.pool, include_inactive).await?;
+    Ok(recs
+        .into_iter()
+        .map(|r| IncomeCategoryDto {
+            id: r.id,
+            name: r.name,
+            description: r.description,
+            is_active: r.is_active != 0,
+            created_at: r.created_at,
+            updated_at: r.updated_at,
+        })
+        .collect())
+}
+
+pub async fn create_income_category(
+    repo_ctx: &RepositoryContext,
+    input: CreateIncomeCategoryInput,
+) -> Result<IncomeCategoryDto, FinancialError> {
+    if input.name.trim().is_empty() {
+        return Err(FinancialError::Validation("name is required".to_string()));
+    }
+    
+    let rec = repo::insert_income_category(
+        &repo_ctx.pool,
+        input.name.trim(),
+        input.description.as_deref().map(|d| d.trim()),
+    )
+    .await?;
+    
+    Ok(IncomeCategoryDto {
+        id: rec.id,
+        name: rec.name,
+        description: rec.description,
+        is_active: rec.is_active != 0,
+        created_at: rec.created_at,
+        updated_at: rec.updated_at,
+    })
+}
+
+pub async fn update_income_category(
+    repo_ctx: &RepositoryContext,
+    id: i64,
+    input: UpdateIncomeCategoryInput,
+) -> Result<IncomeCategoryDto, FinancialError> {
+    if let Some(ref name) = input.name {
+        if name.trim().is_empty() {
+            return Err(FinancialError::Validation("name cannot be empty".to_string()));
+        }
+    }
+    
+    let rec = repo::update_income_category(
+        &repo_ctx.pool,
+        id,
+        input.name.as_deref().map(|n| n.trim()),
+        input.description.as_deref().map(|d| d.trim()),
+        input.is_active.map(|ia| if ia { 1 } else { 0 }),
+    )
+    .await?;
+    
+    Ok(IncomeCategoryDto {
+        id: rec.id,
+        name: rec.name,
+        description: rec.description,
+        is_active: rec.is_active != 0,
+        created_at: rec.created_at,
+        updated_at: rec.updated_at,
+    })
+}
+
+pub async fn delete_income_category(
+    repo_ctx: &RepositoryContext,
+    id: i64,
+) -> Result<(), FinancialError> {
+    let in_use = repo::count_transactions_with_income_category(&repo_ctx.pool, id).await?;
+    if in_use > 0 {
+        return Err(FinancialError::Conflict(
+            "Income category is used by existing transactions".to_string(),
+        ));
+    }
+    let affected = repo::delete_income_category(&repo_ctx.pool, id).await?;
+    if affected == 0 {
+        return Err(FinancialError::NotFound);
+    }
+    Ok(())
+}
+
+// Expense Category operations
+pub async fn list_expense_categories(
+    repo_ctx: &RepositoryContext,
+    include_inactive: bool,
+) -> Result<Vec<ExpenseCategoryDto>, FinancialError> {
+    let recs = repo::list_expense_categories(&repo_ctx.pool, include_inactive).await?;
+    Ok(recs
+        .into_iter()
+        .map(|r| ExpenseCategoryDto {
+            id: r.id,
+            name: r.name,
+            description: r.description,
+            is_active: r.is_active != 0,
+            created_at: r.created_at,
+            updated_at: r.updated_at,
+        })
+        .collect())
+}
+
+pub async fn create_expense_category(
+    repo_ctx: &RepositoryContext,
+    input: CreateExpenseCategoryInput,
+) -> Result<ExpenseCategoryDto, FinancialError> {
+    if input.name.trim().is_empty() {
+        return Err(FinancialError::Validation("name is required".to_string()));
+    }
+    
+    let rec = repo::insert_expense_category(
+        &repo_ctx.pool,
+        input.name.trim(),
+        input.description.as_deref().map(|d| d.trim()),
+    )
+    .await?;
+    
+    Ok(ExpenseCategoryDto {
+        id: rec.id,
+        name: rec.name,
+        description: rec.description,
+        is_active: rec.is_active != 0,
+        created_at: rec.created_at,
+        updated_at: rec.updated_at,
+    })
+}
+
+pub async fn update_expense_category(
+    repo_ctx: &RepositoryContext,
+    id: i64,
+    input: UpdateExpenseCategoryInput,
+) -> Result<ExpenseCategoryDto, FinancialError> {
+    if let Some(ref name) = input.name {
+        if name.trim().is_empty() {
+            return Err(FinancialError::Validation("name cannot be empty".to_string()));
+        }
+    }
+    
+    let rec = repo::update_expense_category(
+        &repo_ctx.pool,
+        id,
+        input.name.as_deref().map(|n| n.trim()),
+        input.description.as_deref().map(|d| d.trim()),
+        input.is_active.map(|ia| if ia { 1 } else { 0 }),
+    )
+    .await?;
+    
+    Ok(ExpenseCategoryDto {
+        id: rec.id,
+        name: rec.name,
+        description: rec.description,
+        is_active: rec.is_active != 0,
+        created_at: rec.created_at,
+        updated_at: rec.updated_at,
+    })
+}
+
+pub async fn delete_expense_category(
+    repo_ctx: &RepositoryContext,
+    id: i64,
+) -> Result<(), FinancialError> {
+    let in_use = repo::count_transactions_with_expense_category(&repo_ctx.pool, id).await?;
+    if in_use > 0 {
+        return Err(FinancialError::Conflict(
+            "Expense category is used by existing transactions".to_string(),
+        ));
+    }
+    let affected = repo::delete_expense_category(&repo_ctx.pool, id).await?;
+    if affected == 0 {
+        return Err(FinancialError::NotFound);
+    }
+    Ok(())
+}
+
+pub async fn get_revenue_summary(
+    repo_ctx: &RepositoryContext,
+    start_date: DateTime<Utc>,
+    end_date: DateTime<Utc>,
+) -> Result<RevenueSummaryDto, FinancialError> {
+    let (total, by_service, by_method) =
+        repo::get_revenue_summary(&repo_ctx.pool, start_date, end_date).await?;
+    
+    Ok(RevenueSummaryDto {
+        total_revenue: total,
+        revenue_by_service: by_service
+            .into_iter()
+            .map(|(name, revenue)| ServiceRevenue {
+                service_name: name,
+                revenue,
+            })
+            .collect(),
+        payment_method_breakdown: by_method
+            .into_iter()
+            .map(|(name, count, total)| PaymentMethodBreakdown {
+                method_name: name,
+                count,
+                total,
+            })
+            .collect(),
+    })
+}
+
+pub async fn get_payment_status(
+    repo_ctx: &RepositoryContext,
+    member_id: i64,
+    subscription_start: DateTime<Utc>,
+    subscription_end: DateTime<Utc>,
+) -> Result<PaymentStatusDto, FinancialError> {
+    let (expected, paid, status) = repo::get_payment_status_for_member(
+        &repo_ctx.pool,
+        member_id,
+        subscription_start,
+        subscription_end,
+    )
+    .await?;
+    
+    Ok(PaymentStatusDto {
+        expected_amount: expected,
+        paid_amount: paid,
+        status,
+    })
+}
+
+
+
+

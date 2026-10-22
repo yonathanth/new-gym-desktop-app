@@ -1,0 +1,372 @@
+/* Native controls (date pickers, selects, scrollbars) follow the theme. */
+:root {
+  color-scheme: dark;
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+:root {
+  --color-bg: var(--c-09090b);
+  --color-surface: var(--c-111114);
+  --color-surface-2: var(--c-18181c);
+  --color-surface-3: var(--c-222228);
+  --color-text: var(--c-ffffff);
+  --color-text-secondary: var(--c-e2e8f0);
+  --color-text-muted: var(--c-94a3b8);
+  --color-muted: var(--c-94a3b8);
+  --color-primary: var(--c-ffffff);
+  --color-primary-hover: var(--c-f1f5f9);
+  --color-primary-text: var(--c-09090b);
+  --color-silver: var(--c-e2e8f0);
+  --color-silver-muted: var(--c-64748b);
+  --color-border: var(--c-27272e);
+  --color-border-hover: var(--c-3f3f4c);
+  --color-border-bright: rgba(var(--rgb-ov), 0.2);
+  --radius: 8px;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+}
+body {
+  margin: 0;
+  background: var(--color-bg);
+  color: var(--color-text-secondary);
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Ubuntu, Cantarell, 'Noto Sans', sans-serif;
+  /* Lock body scroll; app layout handles internal scrolling */
+  overflow: hidden;
+}
+
+/* Modern sleek dark scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--c-27272e);
+  border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--c-3f3f4c);
+}
+
+.container {
+  display: grid;
+  grid-template-columns: 320px 1fr;
+  gap: 16px;
+  height: 100%;
+}
+
+.panel {
+  background: var(--color-surface);
+  border-radius: var(--radius);
+  padding: 16px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.titlebar {
+  text-align: center;
+  margin: 12px 0 8px;
+  color: var(--color-muted);
+}
+
+.input,
+.select,
+.textarea {
+  width: 100%;
+  background: var(--color-surface-2);
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  color: var(--c-ffffff);
+  padding: 10px 12px;
+  outline: none;
+  font-family: inherit;
+  font-size: 13px;
+  transition: border-color 140ms ease, box-shadow 140ms ease, background 140ms ease;
+}
+.input:focus,
+.select:focus,
+.textarea:focus {
+  border-color: var(--c-ffffff);
+  background: var(--color-surface-3);
+  box-shadow: 0 0 0 1px var(--c-ffffff);
+}
+
+.button {
+  background: var(--c-ffffff);
+  color: var(--c-09090b);
+  font-weight: 600;
+  border: 0;
+  border-radius: 8px;
+  padding: 9px 16px;
+  font-family: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  box-shadow: 0 1px 3px rgba(var(--rgb-shade), calc(0.4 * var(--shade-k)));
+  transition: all 140ms ease;
+  white-space: nowrap;
+}
+.button:hover:not(:disabled) {
+  background: var(--c-f1f5f9);
+  box-shadow: 0 2px 8px rgba(var(--rgb-ov), 0.15);
+}
+.button:active:not(:disabled) {
+  transform: translateY(1px);
+}
+.button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+.button.ghost {
+  background: rgba(var(--rgb-ov), 0.04);
+  border: 1px solid var(--color-border);
+  color: var(--c-e2e8f0);
+  font-weight: 500;
+  box-shadow: none;
+}
+.button.ghost:hover:not(:disabled) {
+  background: rgba(var(--rgb-ov), 0.09);
+  border-color: var(--c-4b4b58);
+  color: var(--c-ffffff);
+}
+.button.danger {
+  background: var(--c-ef4444);
+  /* White on red in both themes. */
+  color: #ffffff;
+}
+/* Darker red on hover. Without this the plain button hover above turned it near-white,
+   hiding the white text. */
+.button.danger:hover:not(:disabled) {
+  background: var(--c-dc2626);
+  color: #ffffff;
+  box-shadow: 0 2px 8px rgba(var(--rgb-red), 0.3);
+}
+
+.card {
+  background: var(--color-surface-2);
+  border-radius: 10px;
+  padding: 18px;
+  min-height: 180px;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--color-border);
+  box-shadow: 0 4px 16px rgba(var(--rgb-shade), calc(0.3 * var(--shade-k)));
+}
+.card h4 {
+  margin: 0;
+  color: var(--c-ffffff);
+}
+.card .price {
+  color: var(--c-ffffff);
+  font-weight: 700;
+}
+
+.search-card {
+  background: var(--color-surface-3) !important;
+  border: 2px solid var(--c-ffffff) !important;
+  box-shadow: 0 2px 12px rgba(var(--rgb-ov), 0.15) !important;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 16px;
+}
+
+.toolbar {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  /* A plain dim, no blur. A backdrop blur is redrawn over the whole screen on every
+     change inside the dialog, which lagged typing and opening on desk PCs and kept
+     the GPU busy. */
+  background: rgba(var(--rgb-shade), calc(0.8 * var(--shade-k)));
+  display: grid;
+  place-items: center;
+  z-index: 1000;
+}
+.modal {
+  background: var(--c-141417);
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  width: 440px;
+  padding: 20px;
+  max-height: 90vh;
+  overflow: auto;
+  box-shadow: 0 20px 50px rgba(var(--rgb-shade), calc(0.8 * var(--shade-k)));
+}
+.row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.label {
+  font-size: 12px;
+  color: var(--color-muted);
+  font-weight: 500;
+  margin: 10px 0 6px;
+  display: block;
+}
+
+/* Health Metrics History - responsive layout */
+.health-metrics-summary-cards {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 12px;
+  margin-bottom: 12px;
+  min-width: 0;
+}
+@media (min-width: 520px) {
+  .health-metrics-summary-cards {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+@media (min-width: 800px) {
+  .health-metrics-summary-cards {
+    grid-template-columns: repeat(4, 1fr);
+  }
+}
+
+.health-metrics-table-desktop {
+  display: none;
+}
+.health-metrics-table-cards {
+  display: block;
+}
+@media (min-width: 900px) {
+  .health-metrics-table-desktop {
+    display: block;
+  }
+  .health-metrics-table-cards {
+    display: none;
+  }
+}
+
+.health-metrics-card-entry {
+  padding: 12px;
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-surface-2);
+}
+.health-metrics-card-entry:last-child {
+  border-bottom: none;
+}
+.health-metrics-card-entry .entry-date {
+  font-size: 12px;
+  color: var(--color-muted);
+  margin-bottom: 8px;
+}
+.health-metrics-card-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px 16px;
+  font-size: 12px;
+}
+@media (min-width: 480px) {
+  .health-metrics-card-grid {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}
+.health-metrics-card-grid .metric-item {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+.health-metrics-card-grid .metric-item .metric-label {
+  font-size: 11px;
+  color: var(--color-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+.health-metrics-card-grid .metric-item .metric-value {
+  font-weight: 500;
+}
+
+/* Shared page kit (components/ui/PageKit.tsx) */
+.kit-row {
+  transition: background 100ms ease;
+}
+.kit-row:hover > td {
+  background: rgba(var(--rgb-ov), 0.03);
+}
+@media (max-width: 1000px) {
+  .analytics-split {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+}
+
+/* Member status row tints. Dark keeps the original look; light uses clean,
+ * clearly separated tints, since low-alpha mixes turned beige and sage there. */
+:root {
+  --status-active-bg: rgba(46, 125, 50, 0.12);
+  --status-active-border: rgba(46, 125, 50, 0.25);
+  --status-pending-bg: rgba(245, 158, 11, 0.12);
+  --status-pending-border: rgba(245, 158, 11, 0.25);
+  --status-frozen-bg: rgba(33, 150, 243, 0.12);
+  --status-frozen-border: rgba(33, 150, 243, 0.25);
+  --status-inactive-bg: rgba(239, 68, 68, 0.1);
+  --status-inactive-border: rgba(239, 68, 68, 0.2);
+}
+:root[data-theme="light"] {
+  --status-active-bg: #e3f5e9;
+  --status-active-border: #b7e4c7;
+  --status-pending-bg: #fcefd2;
+  --status-pending-border: #f2cf7c;
+  --status-frozen-bg: #e1effd;
+  --status-frozen-border: #a9d0f7;
+  --status-inactive-bg: #fbe6e6;
+  --status-inactive-border: #efb8b8;
+  /* Status badges: a firmer tint so they do not wash out on white. */
+  --badge-bg-mix: 15%;
+  --badge-border-mix: 40%;
+}
+
+/* ---------------------------------------------------------------------------
+ * Light theme refinements: places where a straight colour swap is not enough.
+ * ------------------------------------------------------------------------- */
+:root[data-theme="light"] {
+  /* Inputs stay white when focused instead of turning grey. */
+  --color-surface-3: #ffffff;
+}
+:root[data-theme="light"] .input:focus,
+:root[data-theme="light"] .select:focus,
+:root[data-theme="light"] .textarea:focus {
+  border-color: #475569;
+  box-shadow: 0 0 0 3px rgba(71, 85, 105, 0.15);
+}
+:root[data-theme="light"] .button:hover:not(:disabled) {
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.18);
+}
+:root[data-theme="light"] .card,
+:root[data-theme="light"] .modal {
+  box-shadow: 0 8px 28px rgba(15, 23, 42, 0.12);
+}
+:root[data-theme="light"] ::-webkit-scrollbar-thumb {
+  background: #cbd0d8;
+}
+:root[data-theme="light"] ::-webkit-scrollbar-thumb:hover {
+  background: #a8afbb;
+}

@@ -1,0 +1,11 @@
+-- When the terminal began answering the most recent roster request.
+--
+-- A roster answer re-reports every user the device holds, so anyone whose
+-- `device_roster.seen_at` is older than this was not in the answer: they have been
+-- deleted at the terminal. Rows are filtered by it rather than deleted, so a slow or
+-- half-finished answer can never erase what the app knows.
+--
+-- Recorded when the answer starts, not when the request is sent: the terminal also
+-- volunteers single users on its own, and one of those arriving before the answer
+-- must not make everybody else look deleted.
+ALTER TABLE device_terminal ADD COLUMN roster_answer_started_at DATETIME;
