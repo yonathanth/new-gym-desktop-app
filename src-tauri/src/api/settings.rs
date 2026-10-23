@@ -149,3 +149,52 @@ pub async fn api_settings_update_relink(
     .await;
     Ok(updated)
 }
+
+/// The date finances are counted from (YYYY-MM-DD), or None when everything counts.
+#[tauri::command]
+pub async fn api_finance_start_date_get(svc: State<'_, ServiceContext>) -> Result<Option<String>, ApiError> {
+    sqlx::query_scalar::<_, Option<String>>("SELECT finance_start_date FROM system_settings LIMIT 1")
+        .fetch_optional(&svc.repo.pool)
+        .await
+        .map(|v| v.flatten())
+        .map_err(|e| ApiError::Database(e.to_string()))
+}
+
+/// Sets or clears the date finances are counted from. Managers only.
+#[tauri::command]
+pub async fn api_finance_start_date_set(
+    svc: State<'_, ServiceContext>,
+    date: Option<String>,
+) -> Result<Option<String>, ApiError> {
+    super::error::require_admin(&svc)?;
+    let date = date.map(|d| d.trim().to_string()).filter(|d| !d.is_empty());
+    if let Some(d) = &date {
+        if chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").is_err() {
+            return Err(ApiError::Validation("Enter the date as YYYY-MM-DD".into()));
+        }
+    }
+    crate::repository::settings::get_or_init(&svc.repo.pool)
+        .await
+        .map_err(|e| ApiError::Database(e.to_string()))?;
+    sqlx::query("UPDATE system_settings SET finance_start_date = ? WHERE id = (SELECT id FROM system_settings LIMIT 1)")
+        .bind(&date)
+        .execute(&svc.repo.pool)
+        .await
+        .map_err(|e| ApiError::Database(e.to_string()))?;
+    audit::record(
+        &svc,
+        audit::Entry {
+            area: audit::AREA_SETTINGS,
+            action: "update",
+            entity_type: Some("system_settings"),
+            entity_id: None,
+            summary: match &date {
+                Some(d) => format!("Finances are now counted from {}", d),
+                None => "Finances count every record again (start date cleared)".to_string(),
+            },
+            detail: None,
+        },
+    )
+    .await;
+    Ok(date)
+}

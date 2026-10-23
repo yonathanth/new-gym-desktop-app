@@ -26,7 +26,7 @@ pub async fn sum_transactions_by_dimensions(
             expense_category_id,
             service_id,
             SUM(amount) as total_amount
-         FROM \"transaction\"
+         FROM finance_transaction
          WHERE transaction_date >= ? AND transaction_date <= ?
          GROUP BY
             payment_method_id,

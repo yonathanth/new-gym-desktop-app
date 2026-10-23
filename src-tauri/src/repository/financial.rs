@@ -278,7 +278,7 @@ pub async fn list_transactions(
             ic.name as income_category_name,
             ec.name as expense_category_name,
             g.name as group_name
-        FROM "transaction" t
+        FROM finance_transaction t
         LEFT JOIN member m ON t.member_id = m.id
         LEFT JOIN service s ON t.service_id = s.id
         LEFT JOIN payment_method pm ON t.payment_method_id = pm.id
@@ -930,7 +930,7 @@ pub async fn get_revenue_summary(
     // Total revenue
     let total: (f64,) = sqlx::query_as(
         "SELECT COALESCE(SUM(amount), 0) as total 
-         FROM \"transaction\" 
+         FROM finance_transaction 
          WHERE transaction_type = 'income' 
          AND payment_status IN ('paid', 'pending')
          AND transaction_date >= ? AND transaction_date <= ?"
@@ -943,7 +943,7 @@ pub async fn get_revenue_summary(
     // Revenue by service
     let by_service: Vec<(Option<String>, f64)> = sqlx::query_as(
         "SELECT s.name, COALESCE(SUM(t.amount), 0) as revenue
-         FROM \"transaction\" t
+         FROM finance_transaction t
          LEFT JOIN service s ON t.service_id = s.id
          WHERE t.transaction_type = 'income'
          AND t.payment_status IN ('paid', 'pending')
@@ -964,7 +964,7 @@ pub async fn get_revenue_summary(
     // Payment method breakdown
     let by_method: Vec<(Option<String>, i64, f64)> = sqlx::query_as(
         "SELECT pm.name, COUNT(*) as count, COALESCE(SUM(t.amount), 0) as total
-         FROM \"transaction\" t
+         FROM finance_transaction t
          LEFT JOIN payment_method pm ON t.payment_method_id = pm.id
          WHERE t.transaction_type = 'income'
          AND t.payment_status IN ('paid', 'pending')
@@ -1115,7 +1115,7 @@ pub async fn summarize_transactions(
     // The same filters as `list_transactions`, so the cards always describe the table.
     let mut qb = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
         "SELECT t.transaction_type, t.amount, t.service_id, t.additional_service_id, t.usage_service_id, \
-                COUNT(*) AS count FROM \"transaction\" t WHERE 1=1",
+                COUNT(*) AS count FROM finance_transaction t WHERE 1=1",
     );
     if let Some(tt) = transaction_type {
         qb.push(" AND t.transaction_type = ").push_bind(tt.to_string());
@@ -1147,4 +1147,42 @@ pub async fn summarize_transactions(
     }
     qb.push(" GROUP BY t.transaction_type, t.amount, t.service_id, t.additional_service_id, t.usage_service_id");
     qb.build_query_as::<TransactionSummaryGroup>().fetch_all(pool).await
+}
+
+#[cfg(test)]
+mod finance_start_date_tests {
+    fn block_on<F: std::future::Future>(fut: F) -> F::Output {
+        tokio::runtime::Runtime::new().expect("tokio runtime").block_on(fut)
+    }
+
+    #[test]
+    fn records_before_the_start_date_are_left_out_until_it_is_cleared() {
+        block_on(async {
+            let pool = crate::db::test_pool().await;
+            crate::repository::settings::get_or_init(&pool).await.unwrap();
+            for (amount, date) in [(100.0, "2026-01-15 09:00:00"), (250.0, "2026-10-02 09:00:00")] {
+                sqlx::query("INSERT INTO \"transaction\" (transaction_type, amount, transaction_date, description) VALUES ('income', ?, ?, 'x')")
+                    .bind(amount)
+                    .bind(date)
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+            }
+            let total = |pool: sqlx::SqlitePool| async move {
+                sqlx::query_scalar::<_, f64>("SELECT COALESCE(SUM(amount), 0) FROM finance_transaction")
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap()
+            };
+            assert_eq!(total(pool.clone()).await, 350.0, "no date: everything counts");
+
+            sqlx::query("UPDATE system_settings SET finance_start_date = '2026-10-01'").execute(&pool).await.unwrap();
+            assert_eq!(total(pool.clone()).await, 250.0, "only from 1 Oct");
+            let kept: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM \"transaction\"").fetch_one(&pool).await.unwrap();
+            assert_eq!(kept, 2, "nothing is deleted");
+
+            sqlx::query("UPDATE system_settings SET finance_start_date = NULL").execute(&pool).await.unwrap();
+            assert_eq!(total(pool.clone()).await, 350.0, "cleared: everything again");
+        });
+    }
 }

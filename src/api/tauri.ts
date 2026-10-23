@@ -1556,6 +1556,16 @@ export interface TransactionSummaryGroup {
   count: number;
 }
 
+/** The date finances are counted from (YYYY-MM-DD), or null when everything counts. */
+export async function financeStartDateGet(): Promise<string | null> {
+  return await invoke<string | null>("api_finance_start_date_get");
+}
+
+/** Sets (YYYY-MM-DD) or clears (null) the finance start date. Managers only. */
+export async function financeStartDateSet(date: string | null): Promise<string | null> {
+  return await invoke<string | null>("api_finance_start_date_set", { date });
+}
+
 export async function transactionSummary(params?: TransactionListParams): Promise<TransactionSummaryGroup[]> {
   return await invoke<TransactionSummaryGroup[]>("api_transaction_summary", { params });
 }

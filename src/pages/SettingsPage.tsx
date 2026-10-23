@@ -63,6 +63,7 @@ import {
   setAddonSubscriptionsEnabled,
   useAddonSubscriptions,
 } from "../utils/addonSubscriptionsConfig";
+import FinanceStartDateCard from "../components/FinanceStartDateCard";
 
 
 
@@ -896,6 +897,7 @@ export default function SettingsPage({ initialTab }: { initialTab?: SettingsTab 
         {/* 2. FINANCE TAB */}
         {activeTab === "finance" && (
           <div style={{ display: "grid", gap: 18 }}>
+            {isManager && <FinanceStartDateCard onShowToast={showToast} onError={setError} />}
             {/* Sub-tab switcher */}
             <div
               style={{

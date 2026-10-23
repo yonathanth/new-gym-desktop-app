@@ -17,6 +17,7 @@ import {
   formatDateTimeForExport,
   gregorianToEthiopianParts,
 } from "../utils/date";
+import FinanceFromTag from "../components/FinanceFromTag";
 
 type ReportPeriod = "today" | "week" | "month" | "year";
 
@@ -329,6 +330,7 @@ export default function ReportsPage() {
             {p === "today" ? "Today" : p === "week" ? "This Week" : p === "month" ? "This Month" : "This Year"}
           </button>
         ))}
+        <FinanceFromTag />
 
         <button
           className="button"

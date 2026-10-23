@@ -122,6 +122,7 @@ const UNSENT_COLUMNS: &[(&str, &[&str])] = &[
             "sms_absence_last_run",
             "sms_inactive_last_run",
             "sms_renewal_last_run",
+            "finance_start_date",
         ],
     ),
     ("device_terminal", &["comm_key", "last_roster_query_at", "roster_answer_started_at"]),

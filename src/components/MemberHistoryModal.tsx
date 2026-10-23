@@ -6,6 +6,7 @@ import {
 import { formatDate } from "../utils/date";
 import { useCalendar } from "../CalendarContext";
 import MemberPackageHistory from "./MemberPackageHistory";
+import FinanceFromTag from "./FinanceFromTag";
 
 interface Props {
   open: boolean;
@@ -208,6 +209,7 @@ export default function MemberHistoryModal({
               <p style={{ margin: "2px 0 0", fontSize: 12.5, color: "var(--c-94a3b8)" }}>
                 Member: <strong style={{ color: "var(--c-ffffff)" }}>{memberName}</strong> (ID: #{memberId})
               </p>
+              <FinanceFromTag style={{ marginTop: 6 }} />
             </div>
           </div>
 
