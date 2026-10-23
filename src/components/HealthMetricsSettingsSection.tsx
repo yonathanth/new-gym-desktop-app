@@ -6,6 +6,7 @@ import {
   type HealthMetricStandardDto,
   type UpdateHealthMetricStandardInput,
 } from "../api/tauri";
+import RecordedMetricsCard from "./RecordedMetricsCard";
 
 const METRIC_NAMES = [
   { value: "bmi", label: "BMI" },
@@ -274,6 +275,8 @@ export default function HealthMetricsSettingsSection() {
   );
 
   return (
+    <>
+    <RecordedMetricsCard />
     <div
       style={{
         background: "var(--c-141417)",
@@ -729,5 +732,6 @@ export default function HealthMetricsSettingsSection() {
         </div>
       )}
     </div>
+    </>
   );
 }
