@@ -53,6 +53,7 @@ import HealthMetricsSettingsSection from "../components/HealthMetricsSettingsSec
 import MemberFieldsSettingsSection from "../components/MemberFieldsSettingsSection";
 import DeviceSettingsSection from "../components/DeviceSettingsSection";
 import SmsSettingsSection from "../components/SmsSettingsSection";
+import { isPlanColorsEnabled, setPlanColorsEnabled } from "../utils/planColorsConfig";
 import {
   setAttendanceSessionTrackingEnabled,
   useAttendanceSessionTracking,
@@ -863,6 +864,16 @@ export default function SettingsPage({ initialTab }: { initialTab?: SettingsTab 
                 </div>
               </div>
             </div>
+
+            {canManageStaff && (
+              <SettingToggleCard
+                title="Show plan colors on attendance"
+                description="Live attendance and check-in mark each member with their plan's color, so staff can tell plans apart at a glance. Colors are optional and set when creating or editing a plan; add-ons always show in their own colors."
+                load={async () => isPlanColorsEnabled()}
+                save={async (on) => setPlanColorsEnabled(on)}
+                onShowToast={showToast}
+              />
+            )}
 
             {isManager && (
               <SettingToggleCard

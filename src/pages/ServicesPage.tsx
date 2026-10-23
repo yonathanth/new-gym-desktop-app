@@ -27,6 +27,7 @@ import { serviceUpdate, usageServiceUpdate, additionalServiceUpdate } from "../a
 import DiscountsTab from "../components/DiscountsTab";
 import { Badge } from "../components/ui/PageKit";
 import { useAddonSubscriptions } from "../utils/addonSubscriptionsConfig";
+import { useAuth } from "../AuthContext";
 
 const membershipCategories = [
   "body building",
@@ -60,6 +61,8 @@ const usageCategories: { id: "all" | UsageServiceCategory; label: string }[] = [
 ];
 
 export default function ServicesPage() {
+  // Creating, editing and deleting offerings is for supervisors and managers; others can look.
+  const { canManageStaff: canEditCatalog } = useAuth();
   const addonSubscriptionsEnabled = useAddonSubscriptions();
   const [activeTab, setActiveTab] = useState<"memberships" | "addons" | "daily_passes" | "discounts">("memberships");
   const currentTab = !addonSubscriptionsEnabled && activeTab === "addons" ? "memberships" : activeTab;
@@ -360,7 +363,7 @@ export default function ServicesPage() {
           </button>
         </div>
 
-        {currentTab === "memberships" ? (
+        {!canEditCatalog ? null : currentTab === "memberships" ? (
           <button
             className="button"
             onClick={() => {
@@ -566,25 +569,27 @@ export default function ServicesPage() {
                           </span>
                         </td>
                         <td style={{ padding: "12px 14px", textAlign: "right" }}>
-                          <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
-                            <button
-                              className="button ghost"
-                              onClick={() => {
-                                setEditing(s);
-                                setOpenModal(true);
-                              }}
-                              style={{ fontSize: 12, padding: "4px 10px" }}
-                            >
-                              Edit
-                            </button>
-                            <button
-                              className="button ghost"
-                              onClick={() => setConfirmDelete(s.id)}
-                              style={{ fontSize: 12, padding: "4px 10px", color: "var(--c-f87171)" }}
-                            >
-                              Delete
-                            </button>
-                          </div>
+                          {canEditCatalog && (
+                            <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
+                              <button
+                                className="button ghost"
+                                onClick={() => {
+                                  setEditing(s);
+                                  setOpenModal(true);
+                                }}
+                                style={{ fontSize: 12, padding: "4px 10px" }}
+                              >
+                                Edit
+                              </button>
+                              <button
+                                className="button ghost"
+                                onClick={() => setConfirmDelete(s.id)}
+                                style={{ fontSize: 12, padding: "4px 10px", color: "var(--c-f87171)" }}
+                              >
+                                Delete
+                              </button>
+                            </div>
+                          )}
                         </td>
                       </tr>
                     ))
@@ -818,25 +823,27 @@ export default function ServicesPage() {
                             </span>
                           </td>
                           <td style={{ padding: "12px 14px", textAlign: "right" }}>
-                            <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
-                              <button
-                                className="button ghost"
-                                onClick={() => {
-                                  setEditingAddon(ads);
-                                  setOpenAddonModal(true);
-                                }}
-                                style={{ fontSize: 12, padding: "4px 10px" }}
-                              >
-                                Edit
-                              </button>
-                              <button
-                                className="button ghost"
-                                onClick={() => setConfirmDeleteAddon(ads.id)}
-                                style={{ fontSize: 12, padding: "4px 10px", color: "var(--c-f87171)" }}
-                              >
-                                Delete
-                              </button>
-                            </div>
+                            {canEditCatalog && (
+                              <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
+                                <button
+                                  className="button ghost"
+                                  onClick={() => {
+                                    setEditingAddon(ads);
+                                    setOpenAddonModal(true);
+                                  }}
+                                  style={{ fontSize: 12, padding: "4px 10px" }}
+                                >
+                                  Edit
+                                </button>
+                                <button
+                                  className="button ghost"
+                                  onClick={() => setConfirmDeleteAddon(ads.id)}
+                                  style={{ fontSize: 12, padding: "4px 10px", color: "var(--c-f87171)" }}
+                                >
+                                  Delete
+                                </button>
+                              </div>
+                            )}
                           </td>
                         </tr>
                       );
@@ -1046,25 +1053,27 @@ export default function ServicesPage() {
                             </span>
                           </td>
                           <td style={{ padding: "12px 14px", textAlign: "right" }}>
-                            <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
-                              <button
-                                className="button ghost"
-                                onClick={() => {
-                                  setEditingUsage(usg);
-                                  setOpenUsageModal(true);
-                                }}
-                                style={{ fontSize: 12, padding: "4px 10px" }}
-                              >
-                                Edit
-                              </button>
-                              <button
-                                className="button ghost"
-                                onClick={() => setConfirmDeleteUsage(usg.id)}
-                                style={{ fontSize: 12, padding: "4px 10px", color: "var(--c-f87171)" }}
-                              >
-                                Delete
-                              </button>
-                            </div>
+                            {canEditCatalog && (
+                              <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
+                                <button
+                                  className="button ghost"
+                                  onClick={() => {
+                                    setEditingUsage(usg);
+                                    setOpenUsageModal(true);
+                                  }}
+                                  style={{ fontSize: 12, padding: "4px 10px" }}
+                                >
+                                  Edit
+                                </button>
+                                <button
+                                  className="button ghost"
+                                  onClick={() => setConfirmDeleteUsage(usg.id)}
+                                  style={{ fontSize: 12, padding: "4px 10px", color: "var(--c-f87171)" }}
+                                >
+                                  Delete
+                                </button>
+                              </div>
+                            )}
                           </td>
                         </tr>
                       );

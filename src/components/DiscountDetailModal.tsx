@@ -11,6 +11,8 @@ interface DiscountDetailModalProps {
   onEdit: (discount: DiscountDto) => void;
   onToggleStatus: (discount: DiscountDto) => void;
   onDelete: (discountId: number) => void;
+  /** Supervisors and managers only; others just view. */
+  canEdit?: boolean;
 }
 
 export default function DiscountDetailModal({
@@ -20,6 +22,7 @@ export default function DiscountDetailModal({
   onEdit,
   onToggleStatus,
   onDelete,
+  canEdit = true,
 }: DiscountDetailModalProps) {
   const { mode } = useCalendar();
   const calendar = useMemo(() => ({ calendar: mode as "gc" | "et" }), [mode]);
@@ -325,17 +328,21 @@ export default function DiscountDetailModal({
             background: "var(--c-141417)",
           }}
         >
-          <button
-            type="button"
-            className="button danger"
-            onClick={() => {
-              onClose();
-              onDelete(discount.id);
-            }}
-            style={{ fontSize: 12.5, padding: "6px 12px" }}
-          >
-            Delete Discount
-          </button>
+          {canEdit ? (
+            <button
+              type="button"
+              className="button danger"
+              onClick={() => {
+                onClose();
+                onDelete(discount.id);
+              }}
+              style={{ fontSize: 12.5, padding: "6px 12px" }}
+            >
+              Delete Discount
+            </button>
+          ) : (
+            <span />
+          )}
 
           <div style={{ display: "flex", gap: 8 }}>
             <button
@@ -346,6 +353,7 @@ export default function DiscountDetailModal({
             >
               Usage
             </button>
+            {canEdit && (
             <button
               type="button"
               className="button ghost"
@@ -357,7 +365,9 @@ export default function DiscountDetailModal({
             >
               {discount.is_active ? "Pause Promotion" : "Enable Promotion"}
             </button>
+            )}
 
+            {canEdit && (
             <button
               type="button"
               className="button"
@@ -376,6 +386,7 @@ export default function DiscountDetailModal({
             >
               Edit Discount
             </button>
+            )}
           </div>
         </div>
       </div>

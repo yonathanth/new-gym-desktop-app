@@ -41,6 +41,8 @@ pub async fn api_usage_service_create(
     svc: State<'_, ServiceContext>,
     input: CreateUsageServiceInput,
 ) -> Result<UsageServiceDto, ApiError> {
+    // Prices and discounts are set by supervisors and managers only.
+    crate::api::error::require_staff_manager(&svc)?;
     let s = create_usage_service(&svc.repo, input)
         .await
         .map_err(ApiError::from)?;
@@ -54,6 +56,8 @@ pub async fn api_usage_service_update(
     id: i64,
     input: UpdateUsageServiceInput,
 ) -> Result<UsageServiceDto, ApiError> {
+    // Prices and discounts are set by supervisors and managers only.
+    crate::api::error::require_staff_manager(&svc)?;
     let before = crate::service::service_usage::get_usage_service(&svc.repo, id).await.ok();
     let s = update_usage_service(&svc.repo, id, input)
         .await
@@ -79,6 +83,8 @@ pub async fn api_usage_service_delete(
     svc: State<'_, ServiceContext>,
     id: i64,
 ) -> Result<bool, ApiError> {
+    // Prices and discounts are set by supervisors and managers only.
+    crate::api::error::require_staff_manager(&svc)?;
     let name = crate::service::service_usage::get_usage_service(&svc.repo, id).await.map(|x| x.name).unwrap_or_default();
     let deleted = delete_usage_service(&svc.repo, id)
         .await

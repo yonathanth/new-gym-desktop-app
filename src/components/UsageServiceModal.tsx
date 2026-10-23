@@ -5,6 +5,7 @@ import {
   type UsageServiceDto,
   type UsageServiceCategory,
 } from "../api/tauri";
+import ColorPicker from "./ColorPicker";
 
 interface Props {
   open: boolean;
@@ -24,17 +25,6 @@ const categories: { id: UsageServiceCategory; label: string }[] = [
   { id: "other", label: "Other" },
 ];
 
-const colorPalette = [
-  "#38bdf8", // sky
-  "#818cf8", // indigo
-  "#c084fc", // purple
-  "#f472b6", // pink
-  "#fb7185", // rose
-  "#fb923c", // orange
-  "#facc15", // yellow
-  "#4ade80", // green
-  "#2dd4bf", // teal
-];
 
 export default function UsageServiceModal({
   open,
@@ -47,7 +37,7 @@ export default function UsageServiceModal({
   const [description, setDescription] = useState("");
   const [price, setPrice] = useState("0");
   const [status, setStatus] = useState<"active" | "inactive">("active");
-  const [color, setColor] = useState("var(--c-38bdf8)");
+  const [color, setColor] = useState("");
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -60,14 +50,14 @@ export default function UsageServiceModal({
         setDescription(initial.description || "");
         setPrice(String(initial.price));
         setStatus(initial.status);
-        setColor(initial.color || "#38bdf8");
+        setColor(initial.color || "");
       } else {
         setName("");
         setCategory("daily_pass");
         setDescription("");
         setPrice("150");
         setStatus("active");
-        setColor("#38bdf8");
+        setColor("");
       }
       setError(null);
     }
@@ -100,7 +90,7 @@ export default function UsageServiceModal({
           description: description.trim() || null,
           price: priceNum,
           status,
-          color,
+          color: color || null,
         });
       } else {
         await usageServiceCreate({
@@ -108,7 +98,7 @@ export default function UsageServiceModal({
           category,
           description: description.trim() || null,
           price: priceNum,
-          color,
+          color: color || null,
         });
       }
 
@@ -271,31 +261,7 @@ export default function UsageServiceModal({
             />
           </div>
 
-          {/* Color Accent Picker */}
-          <div>
-            <label style={{ display: "block", fontSize: 12.5, fontWeight: 600, color: "var(--c-cbd5e1)", marginBottom: 6 }}>
-              Color Accent
-            </label>
-            <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-              {colorPalette.map((c) => (
-                <div
-                  key={c}
-                  onClick={() => setColor(c)}
-                  style={{
-                    width: 24,
-                    height: 24,
-                    borderRadius: "50%",
-                    background: c,
-                    cursor: "pointer",
-                    border: color === c ? "2px solid var(--c-ffffff)" : "2px solid transparent",
-                    boxShadow: color === c ? "0 0 8px " + c : "none",
-                    transition: "transform 100ms ease",
-                    transform: color === c ? "scale(1.15)" : "scale(1)",
-                  }}
-                />
-              ))}
-            </div>
-          </div>
+          <ColorPicker value={color} onChange={setColor} />
 
           {/* Status (when editing) */}
           {initial && (

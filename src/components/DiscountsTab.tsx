@@ -10,8 +10,11 @@ import { formatDate } from "../utils/date";
 import DiscountModal from "./DiscountModal";
 import DiscountDetailModal from "./DiscountDetailModal";
 import ConfirmModal from "./ConfirmModal";
+import { useAuth } from "../AuthContext";
 
 export default function DiscountsTab() {
+  // Only supervisors and managers create, change or remove discounts.
+  const { canManageStaff: canEdit } = useAuth();
   const { mode } = useCalendar();
   const calendar = useMemo(() => ({ calendar: mode as "gc" | "et" }), [mode]);
 
@@ -179,6 +182,7 @@ export default function DiscountsTab() {
           </div>
         </div>
 
+        {canEdit && (
         <button
           className="button"
           onClick={() => {
@@ -199,6 +203,7 @@ export default function DiscountsTab() {
         >
           <span>+</span> New Discount
         </button>
+        )}
       </div>
 
       {/* Content Table / Cards */}
@@ -384,6 +389,7 @@ export default function DiscountsTab() {
 
                     {/* Actions */}
                     <td style={{ padding: "12px 16px", textAlign: "right" }}>
+                      {canEdit && (
                       <div style={{ display: "inline-flex", gap: 6 }}>
                         <button
                           type="button"
@@ -421,6 +427,7 @@ export default function DiscountsTab() {
                           Delete
                         </button>
                       </div>
+                      )}
                     </td>
                   </tr>
                 );
@@ -433,6 +440,7 @@ export default function DiscountsTab() {
       {/* Discount Detail Modal */}
       {selectedDiscount && (
         <DiscountDetailModal
+          canEdit={canEdit}
           open={Boolean(selectedDiscount)}
           discount={selectedDiscount}
           onClose={() => setSelectedDiscount(null)}

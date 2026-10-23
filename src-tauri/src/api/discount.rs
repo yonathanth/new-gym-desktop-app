@@ -42,6 +42,8 @@ pub async fn api_discount_create(
     svc: State<'_, ServiceContext>,
     input: CreateDiscountInput,
 ) -> Result<DiscountDto, ApiError> {
+    // Prices and discounts are set by supervisors and managers only.
+    crate::api::error::require_staff_manager(&svc)?;
     let d = service::create_discount(&svc.repo, input)
         .await
         .map_err(ApiError::from)?;
@@ -64,6 +66,8 @@ pub async fn api_discount_update(
     id: i64,
     input: UpdateDiscountInput,
 ) -> Result<DiscountDto, ApiError> {
+    // Prices and discounts are set by supervisors and managers only.
+    crate::api::error::require_staff_manager(&svc)?;
     let before = service::get_discount_by_id(&svc.repo, id).await.ok();
     let d = service::update_discount(&svc.repo, id, input)
         .await
@@ -99,6 +103,8 @@ pub async fn api_discount_delete(
     svc: State<'_, ServiceContext>,
     id: i64,
 ) -> Result<bool, ApiError> {
+    // Prices and discounts are set by supervisors and managers only.
+    crate::api::error::require_staff_manager(&svc)?;
     let code = service::get_discount_by_id(&svc.repo, id).await.map(|d| d.code).unwrap_or_default();
     let deleted = service::delete_discount(&svc.repo, id)
         .await

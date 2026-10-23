@@ -17,6 +17,8 @@ pub async fn api_service_create(
     svc: State<'_, ServiceContext>,
     input: CreateServiceInput,
 ) -> Result<ServiceDto, ApiError> {
+    // Prices and discounts are set by supervisors and managers only.
+    crate::api::error::require_staff_manager(&svc)?;
     let created = create_service(&svc.repo, input)
         .await
         .map_err(ApiError::from)?;
@@ -59,6 +61,8 @@ pub async fn api_service_update(
     id: i64,
     input: UpdateServiceInput,
 ) -> Result<ServiceDto, ApiError> {
+    // Prices and discounts are set by supervisors and managers only.
+    crate::api::error::require_staff_manager(&svc)?;
     let before = crate::repository::service::get_service_by_id(&svc.repo.pool, id)
         .await
         .ok();
@@ -107,6 +111,8 @@ pub async fn api_service_delete(
     svc: State<'_, ServiceContext>,
     id: i64,
 ) -> Result<u64, ApiError> {
+    // Prices and discounts are set by supervisors and managers only.
+    crate::api::error::require_staff_manager(&svc)?;
     let before = crate::repository::service::get_service_by_id(&svc.repo.pool, id)
         .await
         .ok();

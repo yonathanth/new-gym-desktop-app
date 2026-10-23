@@ -536,12 +536,9 @@ export default function SmsPage() {
 
               {/* Right Column: Message Input & Send Button */}
               <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                  <label style={{ fontSize: 13, fontWeight: 600, color: "var(--c-ffffff)" }}>
-                    SMS Content
-                  </label>
-                  <SmsLengthHint text={memberMessage.replace(/\{name\}/g, longestSelectedName)} />
-                </div>
+                <label style={{ fontSize: 13, fontWeight: 600, color: "var(--c-ffffff)" }}>
+                  SMS Content
+                </label>
 
                 <span style={{ fontSize: 11, color: "var(--c-94a3b8)" }}>
                   Write {"{name}"} to put each member's name in their message.
@@ -560,6 +557,7 @@ export default function SmsPage() {
                     height: 280,
                   }}
                 />
+                <SmsLengthHint text={memberMessage.replace(/\{name\}/g, longestSelectedName)} />
 
                 <button
                   className="button"
@@ -619,12 +617,9 @@ export default function SmsPage() {
               </div>
 
               <div>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
-                  <label style={{ fontSize: 13, fontWeight: 600, color: "var(--c-ffffff)" }}>
-                    Message Content
-                  </label>
-                  <SmsLengthHint text={singleMessage} />
-                </div>
+                <label style={{ display: "block", fontSize: 13, fontWeight: 600, color: "var(--c-ffffff)", marginBottom: 6 }}>
+                  Message Content
+                </label>
                 <textarea
                   className="input"
                   placeholder="Write message to send..."
@@ -633,6 +628,7 @@ export default function SmsPage() {
                   onChange={(e) => setSingleMessage(e.target.value)}
                   style={{ background: "var(--c-0c0c0e)", borderColor: "var(--c-27272e)", resize: "none" }}
                 />
+                <SmsLengthHint text={singleMessage} style={{ marginTop: 6 }} />
               </div>
 
               <button
@@ -680,12 +676,9 @@ export default function SmsPage() {
               </div>
 
               <div>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
-                  <label style={{ fontSize: 13, fontWeight: 600, color: "var(--c-ffffff)" }}>
-                    Message Content
-                  </label>
-                  <SmsLengthHint text={bulkMessage} />
-                </div>
+                <label style={{ display: "block", fontSize: 13, fontWeight: 600, color: "var(--c-ffffff)", marginBottom: 6 }}>
+                  Message Content
+                </label>
                 <textarea
                   className="input"
                   placeholder="Message to broadcast to all numbers..."
@@ -694,6 +687,7 @@ export default function SmsPage() {
                   onChange={(e) => setBulkMessage(e.target.value)}
                   style={{ background: "var(--c-0c0c0e)", borderColor: "var(--c-27272e)", resize: "none" }}
                 />
+                <SmsLengthHint text={bulkMessage} style={{ marginTop: 6 }} />
               </div>
 
               <button

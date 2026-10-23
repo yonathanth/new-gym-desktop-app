@@ -41,6 +41,7 @@ import {
   useDeviceOnDeviceIds,
 } from "../utils/accessDevice";
 import { useSmsOptions } from "../hooks/useSmsOptions";
+import ConfirmModal from "../components/ConfirmModal";
 
 type StatusFilter = "all" | "active" | "inactive" | "frozen" | "pending";
 
@@ -112,6 +113,27 @@ export default function MembersPage() {
     serviceId: number | null;
   }>(null);
   const smsOptions = useSmsOptions();
+  // Deactivating someone who still has paid days left is easy to do by mistake.
+  const [confirmDeactivate, setConfirmDeactivate] = useState<null | { id: number; name: string; days: number }>(null);
+  const deactivateNow = async (id: number) => {
+    setMenuFor(null);
+    try {
+      await deactivateMember(id, { reason: "" });
+    } catch (e) {
+      // e.g. a renewal paid ahead must be cancelled first
+      window.alert((e as { message?: string })?.message || "Could not deactivate this member.");
+    }
+    fetchCounts();
+    fetchList();
+  };
+  const requestDeactivate = (m: MemberSummaryDto) => {
+    if ((m.status === "active" || m.status === "frozen") && m.due > 3) {
+      setMenuFor(null);
+      setConfirmDeactivate({ id: m.id, name: m.full_name.trim(), days: m.due });
+    } else {
+      void deactivateNow(m.id);
+    }
+  };
   const [showReactivate, setShowReactivate] = useState<null | {
     memberId: number;
     serviceId: number | null;
@@ -759,12 +781,7 @@ export default function MembersPage() {
                                     Activate Member
                                   </MenuBtn>
                                   <MenuBtn
-                                    onClick={async () => {
-                                      await deactivateMember(m.id, { reason: "" });
-                                      setMenuFor(null);
-                                      fetchCounts();
-                                      fetchList();
-                                    }}
+                                    onClick={() => requestDeactivate(m)}
                                   >
                                     Deactivate
                                   </MenuBtn>
@@ -804,12 +821,7 @@ export default function MembersPage() {
                                     Freeze Membership
                                   </MenuBtn>
                                   <MenuBtn
-                                    onClick={async () => {
-                                      await deactivateMember(m.id, { reason: "" });
-                                      setMenuFor(null);
-                                      fetchCounts();
-                                      fetchList();
-                                    }}
+                                    onClick={() => requestDeactivate(m)}
                                   >
                                     Deactivate
                                   </MenuBtn>
@@ -829,12 +841,7 @@ export default function MembersPage() {
                                     Unfreeze Member
                                   </MenuBtn>
                                   <MenuBtn
-                                    onClick={async () => {
-                                      await deactivateMember(m.id, { reason: "" });
-                                      setMenuFor(null);
-                                      fetchCounts();
-                                      fetchList();
-                                    }}
+                                    onClick={() => requestDeactivate(m)}
                                   >
                                     Deactivate
                                   </MenuBtn>
@@ -1290,6 +1297,26 @@ export default function MembersPage() {
           {reactivateError && <div style={{ color: "var(--c-f87171)", fontSize: 13, marginTop: 6 }}>{reactivateError}</div>}
         </ActionModal>
       )}
+
+      <ConfirmModal
+        open={confirmDeactivate !== null}
+        title="Deactivate this member?"
+        message={
+          confirmDeactivate
+            ? `${confirmDeactivate.name} still has ${confirmDeactivate.days} days left on their membership. ` +
+              "Deactivating cancels the membership now; reactivating later starts a new plan, so these days are lost. Deactivate anyway?"
+            : ""
+        }
+        confirmLabel="Deactivate anyway"
+        cancelLabel="Keep active"
+        danger
+        onConfirm={() => {
+          const target = confirmDeactivate;
+          setConfirmDeactivate(null);
+          if (target) void deactivateNow(target.id);
+        }}
+        onClose={() => setConfirmDeactivate(null)}
+      />
 
       {showFreeze && (
         <MemberFreezeModal

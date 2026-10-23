@@ -17,6 +17,7 @@ import { useAuth } from "../AuthContext";
 import DeviceStatusStrip from "../components/DeviceStatusStrip";
 import { useActiveAccessDevice } from "../utils/accessDevice";
 import { playAttendanceSound, playFailureSound } from "../utils/sound";
+import { usePlanColors } from "../utils/planColorsConfig";
 
 export default function AttendanceScanPage() {
   const { currentUser } = useAuth();
@@ -598,6 +599,8 @@ function ResultRow({
     return "var(--c-fbbf24)";
   };
 
+  const planColors = usePlanColors();
+  const planColor = planColors && r.service_color ? r.service_color : null;
   const statusColor =
     r.status === "active"
       ? "var(--c-4ade80)"
@@ -657,6 +660,8 @@ function ResultRow({
         padding: "14px 18px",
         background: "var(--c-0c0c0e)",
         border: "1px solid var(--c-27272e)",
+        // The plan's color down the card's edge.
+        borderLeft: planColor ? `5px solid ${planColor}` : "1px solid var(--c-27272e)",
         borderRadius: 8,
       }}
     >
@@ -665,7 +670,8 @@ function ResultRow({
           {r.full_name || "Unknown Member"}
         </div>
         <div style={{ fontSize: 12, color: "var(--c-94a3b8)" }}>
-          Services: <span style={{ color: "var(--c-ffffff)", fontWeight: 600 }}>{r.service_name?.trim() || "Standard"}</span>
+          Services:{" "}
+          <span style={{ color: planColor ?? "var(--c-ffffff)", fontWeight: 600 }}>{r.service_name?.trim() || "Standard"}</span>
           {" · "}
           ID: <span style={{ fontFamily: "monospace", color: "var(--c-cbd5e1)" }}>#{r.member_id}</span>
           {" · "}
