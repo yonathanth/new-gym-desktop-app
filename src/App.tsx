@@ -25,6 +25,7 @@ import PotentialCustomersPage from "./pages/PotentialCustomersPage";
 import StaffPage from "./pages/StaffPage";
 import SmsPage from "./pages/SmsPage";
 import ServiceUsagePage from "./pages/ServiceUsagePage";
+import InventoryPage from "./pages/InventoryPage";
 import SchedulesPage from "./pages/SchedulesPage";
 import SplashScreen from "./components/SplashScreen";
 import StatusPopup from "./components/StatusPopup";
@@ -37,6 +38,7 @@ type RouteKey =
   | "services"
   | "schedules"
   | "service_usage"
+  | "inventory"
   | "members"
   | "groups"
   | "potential_customers"
@@ -253,6 +255,9 @@ function App() {
           }}
         />
       );
+      break;
+    case "inventory":
+      content = <InventoryPage />;
       break;
     case "finance":
       content = <FinancialPage />;

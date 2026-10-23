@@ -81,11 +81,14 @@ fn hash_pin(pin: &str) -> Result<String, UserError> {
 const DUMMY_HASH_0000: &str = "$argon2id$v=19$m=19456,t=2,p=1$7v1Yx5o2f/vBqL3QeG8YdA$8vF2K2U8+9x5yE9wQ7zP1n4L6s9vA5B3k1m8O2p4r6s";
 const DUMMY_HASH_4321: &str = "$argon2id$v=19$m=19456,t=2,p=1$4w2Zy6p3g/wCrM4RfH9ZeB$9wG3L3V9+0y6zF0xR8aQ2o5M7t0wB6C4l2n9P3q5s7t";
 
+/// Repairs a built-in account's PIN hash and puts its role back; when
+/// `create_if_missing`, also creates it if it is gone.
 async fn ensure_account_healthy(
     pool: &sqlx::SqlitePool,
     username: &str,
     default_pin: &str,
     role: &str,
+    create_if_missing: bool,
 ) -> Result<(), UserError> {
     let row: Option<(i64, String)> = sqlx::query_as("SELECT id, pin FROM app_user WHERE LOWER(username) = LOWER(?)")
         .bind(username)
@@ -93,6 +96,7 @@ async fn ensure_account_healthy(
         .await?;
 
     match row {
+        None if !create_if_missing => {}
         None => {
             let hash = hash_pin(default_pin)?;
             sqlx::query(
@@ -115,6 +119,13 @@ async fn ensure_account_healthy(
                     .execute(pool)
                     .await?;
             }
+            // The name says the role; a built-in account never holds another.
+            sqlx::query("UPDATE app_user SET role = ? WHERE id = ? AND role <> ?")
+                .bind(role)
+                .bind(id)
+                .bind(role)
+                .execute(pool)
+                .await?;
         }
     }
     Ok(())
@@ -132,16 +143,45 @@ fn is_assignable_role(role: &str) -> bool {
     ASSIGNABLE_ROLES.contains(&role)
 }
 
+/// The built-in accounts every installation starts with, all on PIN 0000: the
+/// manager, the supervisor and the receptionist.
+pub const DEFAULT_ACCOUNTS: &[(&str, &str)] =
+    &[("shalops-ad", "admin"), ("shalops-sv", "supervisor"), ("shalops-st", "staff")];
+
+/// The built-in manager account: always there, never deleted, renamed or demoted.
+pub const DEFAULT_ADMIN: &str = "shalops-ad";
+
+/// The role a built-in account is fixed to, if `username` is one.
+pub fn default_account_role(username: &str) -> Option<&'static str> {
+    DEFAULT_ACCOUNTS
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case(username.trim()))
+        .map(|(_, role)| *role)
+}
+
 /// Makes sure the built-in accounts exist and hold usable PIN hashes.
 ///
-/// `shalops` / 4321 (developer), `shalops-ad`, `shalops-sv` and `shalops-st`, the last
-/// three all on 0000. Safe to call repeatedly: an account is only touched when it is
-/// missing, or when its stored hash is corrupt or one of the old placeholders.
+/// `shalops` / 4321 (developer) and `shalops-ad` are always kept. `shalops-sv` and
+/// `shalops-st` are created once, on installation (and once more on the first start
+/// of an older install, restoring them); after that a deleted one stays deleted.
+/// Safe to call repeatedly.
 pub async fn ensure_default_accounts(repo_ctx: &RepositoryContext) -> Result<(), UserError> {
-    ensure_account_healthy(&repo_ctx.pool, "shalops", "4321", "root").await?;
-    ensure_account_healthy(&repo_ctx.pool, "shalops-ad", "0000", "admin").await?;
-    ensure_account_healthy(&repo_ctx.pool, "shalops-sv", "0000", "supervisor").await?;
-    ensure_account_healthy(&repo_ctx.pool, "shalops-st", "0000", "staff").await?;
+    let pool = &repo_ctx.pool;
+    let seeded: Option<String> =
+        sqlx::query_scalar("SELECT step FROM setup_step WHERE step = 'default_accounts'")
+            .fetch_optional(pool)
+            .await?;
+    let first_time = seeded.is_none();
+
+    ensure_account_healthy(pool, "shalops", "4321", "root", true).await?;
+    for (name, role) in DEFAULT_ACCOUNTS {
+        ensure_account_healthy(pool, name, "0000", role, first_time || *name == DEFAULT_ADMIN).await?;
+    }
+    if first_time {
+        sqlx::query("INSERT OR IGNORE INTO setup_step (step) VALUES ('default_accounts')")
+            .execute(pool)
+            .await?;
+    }
     Ok(())
 }
 
@@ -235,6 +275,26 @@ pub async fn update_user(
         return Err(UserError::Unauthorized("Cannot modify root account via standard user editor".into()));
     }
 
+    // Built-in accounts keep their name and role; only their PIN changes.
+    if let Some(fixed_role) = default_account_role(&existing.username) {
+        let renamed = input
+            .username
+            .as_deref()
+            .map(str::trim)
+            .is_some_and(|u| !u.is_empty() && !u.eq_ignore_ascii_case(&existing.username));
+        let recast = input
+            .role
+            .as_deref()
+            .map(|r| r.trim().to_lowercase())
+            .is_some_and(|r| r != fixed_role);
+        if renamed || recast {
+            return Err(UserError::Validation(format!(
+                "{} is a built-in account: its name and role cannot change, only its PIN",
+                existing.username
+            )));
+        }
+    }
+
     // If changing role from admin to staff, ensure at least one other admin remains
     if let Some(ref new_role) = input.role {
         let normalized = new_role.trim().to_lowercase();
@@ -285,7 +345,7 @@ pub async fn update_user(
         .role
         .as_deref()
         .map(|r| r.trim().to_lowercase())
-        .filter(|r| r == "admin" || r == "staff")
+        .filter(|r| is_assignable_role(r))
         .unwrap_or(existing.role);
 
     if let Some(ref new_pin) = input.pin {
@@ -393,6 +453,28 @@ pub async fn delete_user(repo_ctx: &RepositoryContext, id: i64) -> Result<bool, 
         return Err(UserError::Unauthorized("Cannot delete root account".into()));
     }
 
+    // shalops-ad stays for good. shalops-sv and shalops-st go only once someone else
+    // holds their role, so a new install always has one of each.
+    if let Some(role) = default_account_role(&existing.username) {
+        if existing.username.eq_ignore_ascii_case(DEFAULT_ADMIN) {
+            return Err(UserError::Validation(format!(
+                "{} is the built-in manager account and cannot be deleted",
+                DEFAULT_ADMIN
+            )));
+        }
+        let (others,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM app_user WHERE role = ? AND id != ?")
+            .bind(role)
+            .bind(id)
+            .fetch_one(&repo_ctx.pool)
+            .await?;
+        if others == 0 {
+            return Err(UserError::Validation(format!(
+                "{} is a built-in account. Add another {} account before deleting it.",
+                existing.username, role
+            )));
+        }
+    }
+
     if existing.role == "admin" {
         let admin_count: (i64,) = sqlx::query_as(
             "SELECT COUNT(*) FROM app_user WHERE role = 'admin' AND id != ?",
@@ -421,6 +503,33 @@ pub async fn delete_user(repo_ctx: &RepositoryContext, id: i64) -> Result<bool, 
                 "Cannot delete the last staff account. At least one staff account must exist.".into(),
             ));
         }
+    }
+
+    // Stock is held in an account's name; the account goes only once nothing is.
+    let (held, waiting): (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT COALESCE(SUM(qty_base), 0) FROM stock_balance WHERE holder_user_id = ?1), \
+                (SELECT COUNT(*) FROM stock_assignment WHERE status = 'pending' AND (to_user_id = ?1 OR from_user_id = ?1))",
+    )
+    .bind(id)
+    .fetch_one(&repo_ctx.pool)
+    .await?;
+    if held > 0 || waiting > 0 {
+        return Err(UserError::Validation(
+            "This account still holds inventory stock or has hand-overs waiting. Return or settle them first.".into(),
+        ));
+    }
+    // Stock history names the account, and that history is what makes it accountable.
+    let history: i64 = sqlx::query_scalar(
+        "SELECT (SELECT COUNT(*) FROM stock_assignment WHERE ?1 IN (to_user_id, from_user_id, created_by)) \
+              + (SELECT COUNT(*) FROM stock_count WHERE holder_user_id = ?1)",
+    )
+    .bind(id)
+    .fetch_one(&repo_ctx.pool)
+    .await?;
+    if history > 0 {
+        return Err(UserError::Validation(
+            "This account appears in the inventory history, so it is kept. Change its PIN to lock it out instead.".into(),
+        ));
     }
 
     sqlx::query("DELETE FROM app_user WHERE id = ?")
@@ -484,7 +593,13 @@ pub async fn update_self(
         .as_deref()
         .map(|u| u.trim().to_string())
         .filter(|u| !u.is_empty())
-        .unwrap_or(existing.username);
+        .unwrap_or(existing.username.clone());
+    if default_account_role(&existing.username).is_some() && !final_username.eq_ignore_ascii_case(&existing.username) {
+        return Err(UserError::Validation(format!(
+            "{} is a built-in account and keeps its name",
+            existing.username
+        )));
+    }
 
     if let Some(ref new_pin) = input.pin {
         let trimmed_pin = new_pin.trim();
@@ -555,6 +670,85 @@ pub async fn update_self(
     })?;
 
     get_user_by_id(repo_ctx, user_id).await
+}
+
+#[cfg(test)]
+mod default_account_tests {
+    use super::*;
+
+    fn block_on<F: std::future::Future>(fut: F) -> F::Output {
+        tokio::runtime::Runtime::new().expect("tokio runtime").block_on(fut)
+    }
+
+    async fn id_of(ctx: &RepositoryContext, name: &str) -> Option<i64> {
+        sqlx::query_scalar("SELECT id FROM app_user WHERE username = ?")
+            .bind(name)
+            .fetch_optional(&ctx.pool)
+            .await
+            .unwrap()
+    }
+
+    #[test]
+    fn a_new_install_has_the_three_accounts_and_cannot_lose_them() {
+        block_on(async {
+            let ctx = RepositoryContext { pool: crate::db::test_pool().await };
+            ensure_default_accounts(&ctx).await.unwrap();
+            for (name, role) in DEFAULT_ACCOUNTS {
+                let u = get_user_by_id(&ctx, id_of(&ctx, name).await.expect("seeded")).await.unwrap();
+                assert_eq!(&u.role, role);
+                // Nobody else holds the role yet, so none of them can go.
+                assert!(delete_user(&ctx, u.id).await.is_err(), "{} deleted on a new install", name);
+            }
+        });
+    }
+
+    #[test]
+    fn the_manager_account_stays_and_the_others_can_go_once_replaced() {
+        block_on(async {
+            let ctx = RepositoryContext { pool: crate::db::test_pool().await };
+            ensure_default_accounts(&ctx).await.unwrap();
+            for (name, role) in [("abel", "admin"), ("sara", "supervisor"), ("desk", "staff")] {
+                create_user(&ctx, CreateUserInput { username: name.into(), pin: "1234".into(), role: Some(role.into()) })
+                    .await
+                    .unwrap();
+            }
+
+            let ad = id_of(&ctx, "shalops-ad").await.unwrap();
+            assert!(delete_user(&ctx, ad).await.is_err(), "shalops-ad is never deleted");
+            delete_user(&ctx, id_of(&ctx, "shalops-sv").await.unwrap()).await.unwrap();
+            delete_user(&ctx, id_of(&ctx, "shalops-st").await.unwrap()).await.unwrap();
+
+            // Signing in again does not bring them back; the manager account is kept.
+            ensure_default_accounts(&ctx).await.unwrap();
+            assert!(id_of(&ctx, "shalops-sv").await.is_none());
+            assert!(id_of(&ctx, "shalops-st").await.is_none());
+            sqlx::query("DELETE FROM app_user WHERE id = ?").bind(ad).execute(&ctx.pool).await.unwrap();
+            ensure_default_accounts(&ctx).await.unwrap();
+            assert!(id_of(&ctx, "shalops-ad").await.is_some());
+        });
+    }
+
+    #[test]
+    fn built_in_accounts_keep_their_name_and_role() {
+        block_on(async {
+            let ctx = RepositoryContext { pool: crate::db::test_pool().await };
+            ensure_default_accounts(&ctx).await.unwrap();
+            let sv = id_of(&ctx, "shalops-sv").await.unwrap();
+            let rename = UpdateUserInput { username: Some("boss".into()), pin: None, role: None };
+            assert!(update_user(&ctx, sv, rename).await.is_err());
+            let recast = UpdateUserInput { username: None, pin: None, role: Some("staff".into()) };
+            assert!(update_user(&ctx, sv, recast).await.is_err());
+            let pin = UpdateUserInput { username: None, pin: Some("4321".into()), role: Some("supervisor".into()) };
+            assert_eq!(update_user(&ctx, sv, pin).await.unwrap().role, "supervisor");
+
+            // An ordinary account can be made a supervisor, which used to be dropped.
+            let u = create_user(&ctx, CreateUserInput { username: "desk".into(), pin: "1234".into(), role: None })
+                .await
+                .unwrap();
+            let promote = UpdateUserInput { username: None, pin: None, role: Some("supervisor".into()) };
+            assert_eq!(update_user(&ctx, u.id, promote).await.unwrap().role, "supervisor");
+        });
+    }
 }
 
 #[cfg(test)]

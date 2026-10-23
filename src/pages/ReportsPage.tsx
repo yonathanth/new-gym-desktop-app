@@ -3,10 +3,13 @@ import { save } from "@tauri-apps/plugin-dialog";
 import { writeFile } from "@tauri-apps/plugin-fs";
 import { useCalendar } from "../CalendarContext";
 import {
+  inventorySales,
   reportsFinancialTables,
+  type ItemSalesDto,
   type ReportSegmentInput,
   type ReportTableDto,
 } from "../api/tauri";
+import { describeQty } from "../utils/inventory";
 import {
   ethiopianMonthDays,
   ethiopianToGregorianParts,
@@ -166,6 +169,7 @@ export default function ReportsPage() {
   const calendar = useMemo(() => ({ calendar: mode as "gc" | "et" }), [mode]);
   const [period, setPeriod] = useState<ReportPeriod>("today");
   const [tables, setTables] = useState<ReportTableDto[]>([]);
+  const [stockSales, setStockSales] = useState<ItemSalesDto[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -180,6 +184,11 @@ export default function ReportsPage() {
         const res = await reportsFinancialTables(segments);
         if (!mounted) return;
         setTables(res);
+        // The same income, by product: what the inventory column above is made of.
+        const from = segments.map((s) => s.start_date).sort()[0];
+        const to = segments.map((s) => s.end_date).sort().slice(-1)[0];
+        const sold = await inventorySales(from, to).catch(() => [] as ItemSalesDto[]);
+        if (mounted) setStockSales(sold);
       } catch (e: any) {
         if (!mounted) return;
         setError(e?.message || "Failed to load reports");
@@ -408,6 +417,51 @@ export default function ReportsPage() {
               )}
             </div>
           ))}
+          {stockSales.length > 0 && (
+            <div
+              style={{
+                background: "var(--color-surface-2)",
+                borderRadius: 12,
+                padding: 12,
+                border: "1px solid var(--c-2b2b2b)",
+                overflow: "auto",
+              }}
+            >
+              <div style={{ fontWeight: 700, marginBottom: 4 }}>Inventory sales by product</div>
+              <div style={{ color: "var(--color-muted)", fontSize: 12, marginBottom: 10 }}>
+                Booked from staff stock reports; already included above under "Inventory sales".
+              </div>
+              <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
+                <thead>
+                  <tr>
+                    {["Product", "Sold", "Reports", "Amount"].map((h, i) => (
+                      <th key={h} style={{ textAlign: i === 0 ? "left" : "right", padding: 8, borderBottom: "1px solid var(--c-2b2b2b)" }}>
+                        {h}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {stockSales.map((s) => (
+                    <tr key={s.item_id}>
+                      <td style={{ padding: 8, borderBottom: "1px solid var(--c-222222)" }}>{s.item_name}</td>
+                      <td style={{ textAlign: "right", padding: 8, borderBottom: "1px solid var(--c-222222)" }}>{describeQty(s.sold_qty, s)}</td>
+                      <td style={{ textAlign: "right", padding: 8, borderBottom: "1px solid var(--c-222222)" }}>{s.reports}</td>
+                      <td style={{ textAlign: "right", padding: 8, borderBottom: "1px solid var(--c-222222)", fontWeight: 700 }}>{money(s.amount)}</td>
+                    </tr>
+                  ))}
+                  <tr>
+                    <td style={{ padding: 8, borderTop: "2px solid var(--c-2b2b2b)", fontWeight: 700 }} colSpan={3}>
+                      Total
+                    </td>
+                    <td style={{ textAlign: "right", padding: 8, borderTop: "2px solid var(--c-2b2b2b)", fontWeight: 800 }}>
+                      {money(stockSales.reduce((a, s) => a + s.amount, 0))}
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
       )}
     </div>

@@ -11,6 +11,8 @@ import {
   userUpdate,
   userDelete,
   userUpdateSelf,
+  isDefaultAccount,
+  isDefaultAdmin,
   type UserDto,
   exportData,
   importData,
@@ -2250,6 +2252,11 @@ export default function SettingsPage({ initialTab }: { initialTab?: SettingsTab 
                                     You
                                   </span>
                                 )}
+                                {isDefaultAccount(u.username) && (
+                                  <span style={{ marginLeft: 8, fontSize: 11, background: "rgba(var(--rgb-ov), 0.08)", padding: "2px 6px", borderRadius: 4, color: "var(--c-94a3b8)" }}>
+                                    Built-in
+                                  </span>
+                                )}
                               </td>
                               <td style={{ padding: "10px 14px" }}>
                                 <span
@@ -2289,7 +2296,7 @@ export default function SettingsPage({ initialTab }: { initialTab?: SettingsTab 
                                   >
                                     Edit / Reset PIN
                                   </button>
-                                  {!isSelf && (
+                                  {!isSelf && !isDefaultAdmin(u.username) && (
                                     <button
                                       className="button ghost"
                                       onClick={() => setDeletingUser(u)}
@@ -2362,6 +2369,8 @@ export default function SettingsPage({ initialTab }: { initialTab?: SettingsTab 
                         className="input"
                         placeholder="e.g. staff1"
                         value={userFormUsername}
+                        disabled={!!editingUser && isDefaultAccount(editingUser.username)}
+                        title={editingUser && isDefaultAccount(editingUser.username) ? "Built-in accounts keep their name" : undefined}
                         onChange={(e) => {
                           setUserFormUsername(e.target.value);
                           setUserModalError(null);
@@ -2376,6 +2385,7 @@ export default function SettingsPage({ initialTab }: { initialTab?: SettingsTab 
                         <select
                           className="select"
                           value={userFormRole}
+                          disabled={!!editingUser && isDefaultAccount(editingUser.username)}
                           onChange={(e) => {
                             setUserFormRole(e.target.value as "admin" | "supervisor" | "staff");
                             setUserModalError(null);

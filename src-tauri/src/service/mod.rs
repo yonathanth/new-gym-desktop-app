@@ -72,6 +72,8 @@ pub mod analytics;
 pub mod audit;
 pub mod attendance;
 pub mod financial;
+pub mod inventory;
+pub mod inventory_units;
 pub mod health_metrics;
 pub mod import_export;
 pub mod license;

@@ -1102,6 +1102,26 @@ export async function pinVerify(pin: string): Promise<boolean> {
 }
 
 // Multi-role Users & Authentication API
+
+/**
+ * The accounts every installation starts with. They keep their name and role;
+ * shalops-ad is never deleted, the other two only once someone else has their role.
+ * The backend enforces this; these only shape the screens.
+ */
+export const DEFAULT_ACCOUNT_ROLES: Record<string, "admin" | "supervisor" | "staff"> = {
+  "shalops-ad": "admin",
+  "shalops-sv": "supervisor",
+  "shalops-st": "staff",
+};
+
+export function isDefaultAccount(username: string): boolean {
+  return username.trim().toLowerCase() in DEFAULT_ACCOUNT_ROLES;
+}
+
+export function isDefaultAdmin(username: string): boolean {
+  return username.trim().toLowerCase() === "shalops-ad";
+}
+
 export interface UserDto {
   id: number;
   username: string;
@@ -4191,4 +4211,263 @@ export async function memberChangePlan(
 
 export async function memberPlanChanges(memberId: number): Promise<PlanChangeDto[]> {
   return await invoke<PlanChangeDto[]>("api_member_plan_changes", { memberId });
+}
+
+// ---------------------------------------------------------------------------
+// Inventory API
+// ---------------------------------------------------------------------------
+
+/** Quantities are whole base units (bottles, not packs); packs exist only on screen. */
+export interface InventoryUnits {
+  unit_name: string;
+  pack_name?: string | null;
+  units_per_pack?: number | null;
+}
+
+export interface InventoryItemDto extends InventoryUnits {
+  id: number;
+  kind: "sellable" | "asset";
+  name: string;
+  sku?: string | null;
+  unit_price: number;
+  pack_price?: number | null;
+  asset_location?: string | null;
+  asset_condition?: string | null;
+  asset_serial?: string | null;
+  notes?: string | null;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+  store_qty: number;
+  held_qty: number;
+  pending_qty: number;
+  sold_qty: number;
+}
+
+export interface InventoryItemInput {
+  kind: "sellable" | "asset";
+  name: string;
+  sku?: string | null;
+  unit_name?: string | null;
+  pack_name?: string | null;
+  units_per_pack?: number | null;
+  unit_price?: number | null;
+  pack_price?: number | null;
+  asset_location?: string | null;
+  asset_condition?: string | null;
+  asset_serial?: string | null;
+  notes?: string | null;
+  is_active?: boolean;
+}
+
+export interface QtyInput {
+  packs: number;
+  units: number;
+}
+
+export interface HoldingDto extends InventoryUnits {
+  item_id: number;
+  item_name: string;
+  unit_price: number;
+  pack_price?: number | null;
+  holder_user_id: number;
+  holder_username?: string | null;
+  qty_base: number;
+  updated_at: string;
+}
+
+export type AssignmentStatus = "pending" | "accepted" | "rejected" | "cancelled";
+
+export interface AssignmentDto extends InventoryUnits {
+  id: number;
+  item_id: number;
+  item_name: string;
+  kind: "assign" | "transfer";
+  qty_base: number;
+  entered_packs: number;
+  entered_units: number;
+  from_user_id?: number | null;
+  from_username?: string | null;
+  to_user_id: number;
+  to_username?: string | null;
+  created_by?: number | null;
+  created_by_username?: string | null;
+  status: AssignmentStatus;
+  note?: string | null;
+  created_at: string;
+  responded_at?: string | null;
+}
+
+export interface StockCountDto extends InventoryUnits {
+  id: number;
+  item_id: number;
+  item_name: string;
+  holder_user_id: number;
+  holder_username?: string | null;
+  expected_qty_base: number;
+  remaining_qty_base: number;
+  sold_qty_base: number;
+  unit_price: number;
+  pack_price?: number | null;
+  amount: number;
+  payment_method_id?: number | null;
+  payment_method_name?: string | null;
+  transaction_id?: number | null;
+  created_at: string;
+  voided_at?: string | null;
+  voided_by_username?: string | null;
+  void_reason?: string | null;
+}
+
+export interface StockMovementDto extends InventoryUnits {
+  id: number;
+  item_id: number;
+  item_name: string;
+  type: string;
+  qty_base: number;
+  from_bucket: string;
+  from_user_id?: number | null;
+  from_username?: string | null;
+  to_bucket: string;
+  to_user_id?: number | null;
+  to_username?: string | null;
+  assignment_id?: number | null;
+  count_id?: number | null;
+  unit_price?: number | null;
+  amount?: number | null;
+  transaction_id?: number | null;
+  actor_username?: string | null;
+  reason?: string | null;
+  created_at: string;
+}
+
+export interface HolderDto {
+  id: number;
+  username: string;
+  role: string;
+}
+
+export interface ItemSalesDto extends InventoryUnits {
+  item_id: number;
+  item_name: string;
+  sold_qty: number;
+  amount: number;
+  reports: number;
+}
+
+export interface InventoryListFilter {
+  item_id?: number;
+  user_id?: number;
+  status?: string;
+  movement_type?: string;
+  start_date?: string;
+  end_date?: string;
+  include_voided?: boolean;
+  limit?: number;
+  offset?: number;
+}
+
+export async function inventoryItems(kind?: "sellable" | "asset", includeInactive = false): Promise<InventoryItemDto[]> {
+  return await invoke<InventoryItemDto[]>("api_inventory_items", { kind, includeInactive });
+}
+
+export async function inventoryHolders(): Promise<HolderDto[]> {
+  return await invoke<HolderDto[]>("api_inventory_holders");
+}
+
+/** Staff always get their own holdings; supervisors may ask for anyone, or everyone. */
+export async function inventoryHoldings(holderUserId?: number): Promise<HoldingDto[]> {
+  return await invoke<HoldingDto[]>("api_inventory_holdings", { holderUserId });
+}
+
+export async function inventoryAssignments(filter?: InventoryListFilter): Promise<AssignmentDto[]> {
+  return await invoke<AssignmentDto[]>("api_inventory_assignments", { filter });
+}
+
+export async function inventoryPendingCount(): Promise<number> {
+  return await invoke<number>("api_inventory_pending_count");
+}
+
+export async function inventoryCounts(filter?: InventoryListFilter): Promise<StockCountDto[]> {
+  return await invoke<StockCountDto[]>("api_inventory_counts", { filter });
+}
+
+export async function inventoryMovements(filter?: InventoryListFilter): Promise<StockMovementDto[]> {
+  return await invoke<StockMovementDto[]>("api_inventory_movements", { filter });
+}
+
+export async function inventorySales(startDate?: string, endDate?: string): Promise<ItemSalesDto[]> {
+  return await invoke<ItemSalesDto[]>("api_inventory_sales", { startDate, endDate });
+}
+
+export async function inventoryVerify(): Promise<string[]> {
+  return await invoke<string[]>("api_inventory_verify");
+}
+
+export async function inventoryItemCreate(input: InventoryItemInput): Promise<InventoryItemDto> {
+  return await invoke<InventoryItemDto>("api_inventory_item_create", { input });
+}
+
+export async function inventoryItemUpdate(id: number, input: InventoryItemInput): Promise<InventoryItemDto> {
+  return await invoke<InventoryItemDto>("api_inventory_item_update", { id, input });
+}
+
+export async function inventoryAddStock(itemId: number, qty: QtyInput, note?: string): Promise<StockMovementDto> {
+  return await invoke<StockMovementDto>("api_inventory_add_stock", { itemId, qty, note });
+}
+
+export async function inventoryAdjust(
+  itemId: number,
+  direction: "in" | "out",
+  qty: QtyInput,
+  reason: string
+): Promise<StockMovementDto> {
+  return await invoke<StockMovementDto>("api_inventory_adjust", { itemId, direction, qty, reason });
+}
+
+export interface HandOverInput {
+  item_id: number;
+  to_user_id: number;
+  qty: QtyInput;
+  note?: string;
+}
+
+export async function inventoryAssign(input: HandOverInput): Promise<AssignmentDto> {
+  return await invoke<AssignmentDto>("api_inventory_assign", { input });
+}
+
+export async function inventoryTransfer(input: HandOverInput): Promise<AssignmentDto> {
+  return await invoke<AssignmentDto>("api_inventory_transfer", { input });
+}
+
+export async function inventoryRespond(assignmentId: number, accept: boolean): Promise<AssignmentDto> {
+  return await invoke<AssignmentDto>("api_inventory_respond", { assignmentId, accept });
+}
+
+export async function inventoryCancel(assignmentId: number): Promise<AssignmentDto> {
+  return await invoke<AssignmentDto>("api_inventory_cancel", { assignmentId });
+}
+
+/** No quantity returns everything the holder has of the item. */
+export async function inventoryReturn(
+  itemId: number,
+  holderUserId: number,
+  qty?: QtyInput,
+  note?: string
+): Promise<StockMovementDto> {
+  return await invoke<StockMovementDto>("api_inventory_return", { itemId, holderUserId, qty, note });
+}
+
+/** Reports what is left; the difference from what was held is booked as sold. */
+export async function inventoryReport(input: {
+  item_id: number;
+  expected_qty_base: number;
+  remaining: QtyInput;
+  payment_method_id?: number | null;
+}): Promise<StockCountDto> {
+  return await invoke<StockCountDto>("api_inventory_report", { input });
+}
+
+export async function inventoryVoid(countId: number, reason: string): Promise<StockCountDto> {
+  return await invoke<StockCountDto>("api_inventory_void", { countId, reason });
 }

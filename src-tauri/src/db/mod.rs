@@ -47,7 +47,7 @@ pub async fn init_pool(app: &AppHandle) -> Result<SqlitePool, sqlx::Error> {
     }
     run_migrations(&pool).await?;
 
-    // Ensure default accounts (shalops-ad / 0000, shalops-st / 0000, shalops / 4321) exist
+    // Built-in accounts: shalops / 4321 (developer) and shalops-ad, -sv, -st on 0000 (see ensure_default_accounts)
     let repo_ctx = crate::repository::RepositoryContext { pool: pool.clone() };
     if let Err(e) = crate::service::user::ensure_default_accounts(&repo_ctx).await {
         log::warn!("Failed to ensure default accounts: {:?}", e);

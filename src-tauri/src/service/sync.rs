@@ -1,5 +1,5 @@
 use crate::db::sync_triggers::{
-    is_sent, record_filter, record_key, table_columns, CORE_TABLES, RECORD_TABLES,
+    is_sent, record_filter, record_key, table_columns, CORE_TABLES, INVENTORY_TABLES, RECORD_TABLES,
 };
 use crate::repository::RepositoryContext;
 use chrono::{DateTime, Utc};
@@ -9,9 +9,10 @@ use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
 /// The payload version this build sends at most. 2 adds generic records, deletions,
-/// lead statuses and the newer columns of the core tables; 3 adds notification events.
+/// lead statuses and the newer columns of the core tables; 3 adds notification events;
+/// 4 adds inventory, sent as records the API files in its own tables.
 /// An API that does not report a version gets version 1, which it is known to accept.
-pub const SYNC_PROTOCOL: u32 = 3;
+pub const SYNC_PROTOCOL: u32 = 4;
 
 /// Unsent notification events older than this are dropped: news that old is no longer
 /// worth a notification, and an API that never takes events must not grow the queue.
@@ -957,7 +958,7 @@ pub async fn collect_pending_changes(
     // pending forever and keep the sync loop going.
     let (records, deletions, prospect_statuses) = if protocol >= 2 {
         (
-            collect_records(&repo_ctx.pool, &mut revs).await?,
+            collect_records(&repo_ctx.pool, &mut revs, protocol).await?,
             collect_deletions(&repo_ctx.pool).await?,
             collect_prospect_statuses(&repo_ctx.pool).await?,
         )
@@ -996,11 +997,17 @@ pub async fn collect_pending_changes(
 async fn collect_records(
     pool: &SqlitePool,
     revs: &mut HashMap<String, HashMap<i64, i64>>,
+    protocol: u32,
 ) -> Result<Vec<RecordSyncData>, SyncError> {
     use sqlx::Row;
 
     let mut out = Vec::new();
     for table in RECORD_TABLES {
+        // An older API would file inventory as loose records and the rows would count
+        // as sent; held back, they reach it once it can store them properly.
+        if protocol < 4 && INVENTORY_TABLES.contains(table) {
+            continue;
+        }
         // json_object cannot hold binary data, and the sync's own columns and the
         // secrets listed in sync_triggers are not the website's.
         let fields: Vec<String> = table_columns(pool, table)
@@ -2246,6 +2253,34 @@ mod tests {
             mark_synced(&ctx, &payload, &accept_all(&payload)).await.unwrap();
             let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sync_deletion").fetch_one(&pool).await.unwrap();
             assert_eq!(left, 0, "applied deletions leave the queue");
+        });
+    }
+
+    #[test]
+    fn inventory_waits_for_an_api_that_files_it() {
+        block_on(async {
+            let pool = crate::db::test_pool().await;
+            let ctx = RepositoryContext { pool: pool.clone() };
+            let item: i64 = sqlx::query_scalar(
+                "INSERT INTO inventory_item (name, unit_name, unit_price) VALUES ('Water', 'bottle', 25) RETURNING id",
+            )
+            .fetch_one(&pool).await.unwrap();
+
+            // An API on protocol 3 would file it as a loose record and count it sent.
+            let old = collect_pending_changes(&ctx, 3).await.unwrap();
+            assert!(!old.records.iter().any(|r| r.entity == "inventory_item"));
+            mark_synced(&ctx, &old, &accept_all(&old)).await.unwrap();
+            assert_eq!(status_of(&pool, "inventory_item", item).await.0, "pending");
+
+            let new = collect_pending_changes(&ctx, 4).await.unwrap();
+            let rec = new
+                .records
+                .iter()
+                .find(|r| r.entity == "inventory_item" && r.id == item)
+                .expect("sent once the API takes inventory");
+            assert_eq!(rec.data["name"], "Water");
+            mark_synced(&ctx, &new, &accept_all(&new)).await.unwrap();
+            assert_eq!(status_of(&pool, "inventory_item", item).await.0, "synced");
         });
     }
 

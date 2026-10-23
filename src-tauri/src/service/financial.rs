@@ -526,11 +526,28 @@ pub async fn list_transactions(
     Ok(recs.into_iter().map(transaction_with_joins_to_dto).collect())
 }
 
+/// Income booked by an inventory stock report moves with the stock it was for. Editing
+/// or deleting it here would leave the stock sold and the money gone; the report is
+/// voided instead, which reverses both.
+async fn refuse_if_inventory(repo_ctx: &RepositoryContext, id: i64) -> Result<(), FinancialError> {
+    let linked: Option<Option<i64>> = sqlx::query_scalar("SELECT stock_count_id FROM \"transaction\" WHERE id = ?")
+        .bind(id)
+        .fetch_optional(&repo_ctx.pool)
+        .await?;
+    if linked.flatten().is_some() {
+        return Err(FinancialError::Validation(
+            "This record belongs to an inventory stock report. Void the report in Inventory instead.".to_string(),
+        ));
+    }
+    Ok(())
+}
+
 pub async fn update_transaction(
     repo_ctx: &RepositoryContext,
     id: i64,
     input: UpdateTransactionInput,
 ) -> Result<TransactionDto, FinancialError> {
+    refuse_if_inventory(repo_ctx, id).await?;
     // Validate if transaction_type is being updated
     if let Some(ref tt) = input.transaction_type {
         if !["income", "expense", "positive_return", "negative_return"].contains(&tt.as_str()) {
@@ -583,6 +600,7 @@ pub async fn delete_transaction(
     repo_ctx: &RepositoryContext,
     id: i64,
 ) -> Result<(), FinancialError> {
+    refuse_if_inventory(repo_ctx, id).await?;
     let affected = repo::delete_transaction(&repo_ctx.pool, id).await?;
     if affected == 0 {
         return Err(FinancialError::NotFound);

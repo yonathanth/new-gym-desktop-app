@@ -31,6 +31,7 @@ pub mod fingerprint;
 pub mod logs;
 pub mod financial;
 pub mod finance_reset;
+pub mod inventory;
 pub mod clock;
 pub mod reports;
 pub mod sync;

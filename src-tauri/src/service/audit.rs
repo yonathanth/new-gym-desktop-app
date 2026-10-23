@@ -19,6 +19,7 @@ pub const AREA_USER: &str = "user";
 pub const AREA_DEVICE: &str = "device";
 pub const AREA_DISCOUNT: &str = "discount";
 pub const AREA_GROUP: &str = "group";
+pub const AREA_INVENTORY: &str = "inventory";
 
 pub struct Entry<'a> {
     pub area: &'a str,

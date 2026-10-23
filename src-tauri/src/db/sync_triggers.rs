@@ -94,7 +94,18 @@ pub const RECORD_TABLES: &[&str] = &[
     "system_settings",
     "device_terminal",
     "notification",
+    // Inventory (protocol 4; see INVENTORY_TABLES).
+    "inventory_item",
+    "stock_balance",
+    "stock_assignment",
+    "stock_count",
+    "stock_movement",
 ];
+
+/// Record tables only an API on protocol 4 or later stores as inventory. They wait,
+/// pending, for such an API rather than being filed as generic records by an older one.
+pub const INVENTORY_TABLES: &[&str] =
+    &["inventory_item", "stock_balance", "stock_assignment", "stock_count", "stock_movement"];
 
 /// Columns of a record table that stay on this computer: secrets the website has no
 /// use for, and values the door terminal rewrites every few seconds.
@@ -299,9 +310,11 @@ fn event_trigger_sql() -> Vec<String> {
     // A start date compared by day: a time-of-day rewrite is not a change anyone made.
     let same_day = |col: &str| format!("COALESCE(date(OLD.{0}), OLD.{0}) IS COALESCE(date(NEW.{0}), NEW.{0})", col);
     vec![
-        // Income taken as paid. Refunds, expenses and unpaid invoices are not payments.
+        // Income taken as paid. Refunds, expenses and unpaid invoices are not payments,
+        // and neither is an inventory sale: a stock report is staff settling up, and the
+        // reports carry it.
         format!(
-            "CREATE TRIGGER sync_evt_payment_insert AFTER INSERT ON \"transaction\"              WHEN NEW.transaction_type = 'income' AND COALESCE(NEW.payment_status, 'paid') = 'paid'              BEGIN {}; END",
+            "CREATE TRIGGER sync_evt_payment_insert AFTER INSERT ON \"transaction\"              WHEN NEW.transaction_type = 'income' AND COALESCE(NEW.payment_status, 'paid') = 'paid'                   AND NEW.stock_count_id IS NULL              BEGIN {}; END",
             insert_payment
         ),
         // An invoice left pending and paid later is a payment at that moment.

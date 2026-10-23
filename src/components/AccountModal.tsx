@@ -6,6 +6,8 @@ import {
   userUpdate,
   userDelete,
   userUpdateSelf,
+  isDefaultAccount,
+  isDefaultAdmin,
   type UserDto,
 } from "../api/tauri";
 
@@ -386,6 +388,7 @@ export default function AccountModal({
                               >
                                 Edit / PIN
                               </button>
+                              {!isDefaultAdmin(u.username) && (
                               <button
                                 className="button ghost"
                                 onClick={async () => {
@@ -403,6 +406,7 @@ export default function AccountModal({
                               >
                                 Delete
                               </button>
+                              )}
                             </div>
                           </td>
                         </tr>
@@ -473,6 +477,7 @@ export default function AccountModal({
                     className="input"
                     placeholder="e.g. shalops-st"
                     value={formUsername}
+                    disabled={!!editingUser && isDefaultAccount(editingUser.username)}
                     onChange={(e) => setFormUsername(e.target.value)}
                     style={{ background: "var(--c-0c0c0e)", borderColor: "var(--c-27272e)" }}
                   />
@@ -483,6 +488,7 @@ export default function AccountModal({
                   <select
                     className="select"
                     value={formRole}
+                    disabled={!!editingUser && isDefaultAccount(editingUser.username)}
                     onChange={(e) => setFormRole(e.target.value as "admin" | "supervisor" | "staff")}
                     style={{ background: "var(--c-0c0c0e)", borderColor: "var(--c-27272e)" }}
                   >

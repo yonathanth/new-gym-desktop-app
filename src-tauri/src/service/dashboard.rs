@@ -242,10 +242,11 @@ pub async fn dashboard(repo: &RepositoryContext, from: NaiveDate, to: NaiveDate)
     .fetch_all(pool)
     .await?;
 
-    // Where the money came from. Add-ons and drop-ins are named by what was sold,
-    // since their payments sit under the general Subscription/Renewal categories.
+    // Where the money came from. Add-ons, drop-ins and inventory are named by what was
+    // sold, since their payments sit under the general Subscription/Renewal categories.
     let revenue_by_source: Vec<(String, f64)> = sqlx::query_as(&format!(
-        "SELECT CASE WHEN t.additional_service_id IS NOT NULL THEN 'Add-ons' \
+        "SELECT CASE WHEN t.stock_count_id IS NOT NULL THEN 'Inventory' \
+                     WHEN t.additional_service_id IS NOT NULL THEN 'Add-ons' \
                      WHEN t.usage_service_id IS NOT NULL THEN 'Drop-ins' \
                      ELSE COALESCE(ic.name, 'Other') END src, \
                 CAST(SUM(t.amount) AS REAL) \

@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect, useState } from "react";
-import { notificationUnreadCount, deviceUnlockDoor } from "../api/tauri";
+import { notificationUnreadCount, deviceUnlockDoor, inventoryPendingCount } from "../api/tauri";
 import { useActiveAccessDevice } from "../utils/accessDevice";
 import { useAuth } from "../AuthContext";
 import { useTheme } from "../utils/theme";
@@ -22,6 +22,7 @@ export default function Layout({
   const { currentUser, isManager, canManageStaff, logout } = useAuth();
   const [theme, setTheme] = useTheme();
   const [unreadCount, setUnreadCount] = useState<number>(0);
+  const [stockWaiting, setStockWaiting] = useState<number>(0);
   const { terminalSelected, terminalActive, terminalConnected, loading: deviceLoading } =
     useActiveAccessDevice();
   const [unlocking, setUnlocking] = useState(false);
@@ -59,6 +60,21 @@ export default function Layout({
       mounted = false;
     };
   }, [currentRoute]);
+
+  // Stock handed to whoever is signed in, still to be accepted.
+  useEffect(() => {
+    let mounted = true;
+    const refresh = () =>
+      inventoryPendingCount()
+        .then((n) => mounted && setStockWaiting(n))
+        .catch(() => undefined);
+    refresh();
+    window.addEventListener("inventory:changed", refresh);
+    return () => {
+      mounted = false;
+      window.removeEventListener("inventory:changed", refresh);
+    };
+  }, [currentRoute, currentUser?.id]);
 
   return (
     <div style={{ display: "flex", height: "100vh", width: "100vw", overflow: "hidden" }}>
@@ -127,6 +143,13 @@ export default function Layout({
             active={currentRoute === "service_usage"}
             collapsed={collapsed}
             onClick={() => onNavigate("service_usage")}
+          />
+          <NavItem
+            icon={<InventoryIcon />}
+            label={stockWaiting > 0 ? `Inventory (${stockWaiting})` : "Inventory"}
+            active={currentRoute === "inventory"}
+            collapsed={collapsed}
+            onClick={() => onNavigate("inventory")}
           />
           <NavItem
             icon={<AttendanceScanIcon />}
@@ -978,6 +1001,16 @@ function UserAccountIcon() {
     <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
       <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
       <circle cx="12" cy="7" r="4" />
+    </svg>
+  );
+}
+
+function InventoryIcon() {
+  return (
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M21 8 12 3 3 8v8l9 5 9-5Z" />
+      <path d="m3 8 9 5 9-5" />
+      <path d="M12 13v8" />
     </svg>
   );
 }
