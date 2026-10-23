@@ -10,6 +10,7 @@ import {
   userCreate,
   userUpdate,
   userDelete,
+  userSetSignInAllowed,
   userUpdateSelf,
   isDefaultAccount,
   isDefaultAdmin,
@@ -1893,6 +1894,11 @@ export default function SettingsPage({ initialTab }: { initialTab?: SettingsTab 
                       ) : (
                         users.map((u) => {
                           const isSelf = currentUser?.id === u.id;
+                          // Admins block supervisors and staff; supervisors block staff.
+                          const canBlock = (role: string) =>
+                            currentUser?.role === "admin"
+                              ? role === "supervisor" || role === "staff"
+                              : currentUser?.role === "supervisor" && role === "staff";
                           return (
                             <tr key={u.id} style={{ borderBottom: "1px solid var(--c-1f1f26)" }}>
                               <td style={{ padding: "10px 14px", color: "var(--c-ffffff)", fontWeight: 600 }}>
@@ -1905,6 +1911,14 @@ export default function SettingsPage({ initialTab }: { initialTab?: SettingsTab 
                                 {isDefaultAccount(u.username) && (
                                   <span style={{ marginLeft: 8, fontSize: 11, background: "rgba(var(--rgb-ov), 0.08)", padding: "2px 6px", borderRadius: 4, color: "var(--c-94a3b8)" }}>
                                     Built-in
+                                  </span>
+                                )}
+                                {u.login_disabled && (
+                                  <span
+                                    title="Not on the sign-in screen and cannot sign in"
+                                    style={{ marginLeft: 8, fontSize: 11, background: "rgba(239, 68, 68, 0.12)", padding: "2px 6px", borderRadius: 4, color: "var(--c-fca5a5)" }}
+                                  >
+                                    Blocked
                                   </span>
                                 )}
                               </td>
@@ -1946,6 +1960,24 @@ export default function SettingsPage({ initialTab }: { initialTab?: SettingsTab 
                                   >
                                     Edit / Reset PIN
                                   </button>
+                                  {!isSelf && canBlock(u.role) && (
+                                    <button
+                                      className="button ghost"
+                                      onClick={async () => {
+                                        setError(null);
+                                        try {
+                                          const updated = await userSetSignInAllowed(u.id, !!u.login_disabled);
+                                          setUsers((list) => list.map((x) => (x.id === u.id ? updated : x)));
+                                          showToast(updated.login_disabled ? `${u.username} can no longer sign in` : `${u.username} can sign in again`);
+                                        } catch (e) {
+                                          setError(getErrorMessage(e, "Could not change sign-in"));
+                                        }
+                                      }}
+                                      style={{ fontSize: 12, padding: "4px 10px" }}
+                                    >
+                                      {u.login_disabled ? "Allow sign-in" : "Block sign-in"}
+                                    </button>
+                                  )}
                                   {!isSelf && !isDefaultAdmin(u.username) && (
                                     <button
                                       className="button ghost"

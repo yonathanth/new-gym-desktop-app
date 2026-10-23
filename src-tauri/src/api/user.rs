@@ -34,8 +34,10 @@ pub async fn api_user_login_accounts(
     svc: State<'_, ServiceContext>,
 ) -> Result<Vec<user_svc::LoginAccount>, ApiError> {
     let users = user_svc::list_users(&svc.repo).await.map_err(ApiError::from)?;
+    // Blocked accounts are not offered at all.
     Ok(users
         .into_iter()
+        .filter(|u| !u.login_disabled)
         .map(|u| user_svc::LoginAccount { id: u.id, username: u.username })
         .collect())
 }
@@ -105,6 +107,39 @@ pub async fn api_user_update(
             updated.username,
             role_note,
             if changing_pin { ", PIN changed" } else { "" }
+        ),
+    )
+    .await;
+    Ok(updated)
+}
+
+/// Allows or blocks an account's sign-in: admins for supervisors and staff,
+/// supervisors for staff.
+#[tauri::command]
+pub async fn api_user_set_sign_in_allowed(
+    svc: State<'_, ServiceContext>,
+    id: i64,
+    allowed: bool,
+) -> Result<user_svc::UserDto, ApiError> {
+    require_staff_manager(&svc)?;
+    let session = svc
+        .session()
+        .ok_or_else(|| ApiError::Unauthorized("Sign in first".to_string()))?;
+    let updated = user_svc::set_sign_in_allowed(&svc.repo, session.user_id, &session.role, id, allowed)
+        .await
+        .map_err(ApiError::from)?;
+    audit::log(
+        &svc,
+        audit::AREA_USER,
+        if allowed { "allow_sign_in" } else { "block_sign_in" },
+        "app_user",
+        updated.id,
+        format!(
+            "{} account '{}' ({}) {} signing in",
+            if allowed { "Allowed" } else { "Blocked" },
+            updated.username,
+            updated.role,
+            if allowed { "to resume" } else { "from" },
         ),
     )
     .await;

@@ -418,6 +418,7 @@ pub fn run() {
         crate::api::user::api_user_create,
         crate::api::user::api_user_update,
         crate::api::user::api_user_update_root,
+        crate::api::user::api_user_set_sign_in_allowed,
         crate::api::user::api_user_delete,
         crate::api::user::api_user_authenticate,
       crate::api::user::api_user_sign_out,

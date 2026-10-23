@@ -1128,6 +1128,13 @@ export interface UserDto {
   role: "admin" | "staff" | string;
   created_at: string;
   updated_at: string;
+  /** Kept from signing in and off the sign-in screen */
+  login_disabled?: boolean;
+}
+
+/** Admins block supervisors and staff; supervisors block staff. */
+export async function userSetSignInAllowed(id: number, allowed: boolean): Promise<UserDto> {
+  return await invoke<UserDto>("api_user_set_sign_in_allowed", { id, allowed });
 }
 
 export interface CreateUserInput {
