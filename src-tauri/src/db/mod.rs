@@ -12,6 +12,66 @@ pub mod sync_triggers;
 
 static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
 
+/// Applied migrations whose file was later edited in a way that does not matter
+/// for a database that already ran it. 0034 removes placeholder PIN hashes, which
+/// `ensure_default_accounts` also repairs at every start, so whichever version of
+/// it a database ran, it ends up the same.
+const ACCEPTED_EDITS: &[i64] = &[34];
+
+/// Brings the recorded checksums of already-applied migrations in line with this
+/// build, where only the bytes changed and not the meaning.
+///
+/// sqlx refuses to start when a migration's file no longer hashes to what was
+/// recorded when it ran. Git converts line endings on checkout, so the same
+/// migration built on another machine can arrive with CRLF instead of LF (or the
+/// reverse) and the app would refuse to open a perfectly good database. A file
+/// that differs only in line endings, or is listed in `ACCEPTED_EDITS`, has its
+/// record updated; any other change still stops startup, as it should.
+async fn reconcile_checksums(conn: &mut sqlx::SqliteConnection) -> Result<(), sqlx::Error> {
+    use sha2::{Digest, Sha384};
+
+    let has_table: Option<String> = sqlx::query_scalar(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = '_sqlx_migrations'",
+    )
+    .fetch_optional(&mut *conn)
+    .await?;
+    if has_table.is_none() {
+        return Ok(());
+    }
+    let applied: Vec<(i64, Vec<u8>)> = sqlx::query_as("SELECT version, checksum FROM _sqlx_migrations")
+        .fetch_all(&mut *conn)
+        .await?;
+
+    for m in MIGRATOR.iter() {
+        let Some((_, recorded)) = applied.iter().find(|(v, _)| *v == m.version) else {
+            continue;
+        };
+        if recorded.as_slice() == m.checksum.as_ref() {
+            continue;
+        }
+        let lf = m.sql.replace("\r\n", "\n");
+        let crlf = lf.replace('\n', "\r\n");
+        let same_sql = [lf, crlf]
+            .iter()
+            .any(|v| Sha384::digest(v.as_bytes()).as_slice() == recorded.as_slice());
+        if !same_sql && !ACCEPTED_EDITS.contains(&m.version) {
+            continue; // a real change: leave it for sqlx to report
+        }
+        sqlx::query("UPDATE _sqlx_migrations SET checksum = ? WHERE version = ?")
+            .bind(m.checksum.as_ref())
+            .bind(m.version)
+            .execute(&mut *conn)
+            .await?;
+        log::info!(
+            "Migration {} ({}) recorded with a different {}; record updated",
+            m.version,
+            m.description,
+            if same_sql { "line ending" } else { "accepted edit" }
+        );
+    }
+    Ok(())
+}
+
 pub async fn init_pool(app: &AppHandle) -> Result<SqlitePool, sqlx::Error> {
     let db_path = database_file_path(app);
 
@@ -99,6 +159,7 @@ pub async fn test_pool() -> SqlitePool {
 /// returns to the pool, and any link a migration did leave dangling is logged.
 pub async fn run_migrations(pool: &SqlitePool) -> Result<(), sqlx::Error> {
     let mut conn = pool.acquire().await?;
+    reconcile_checksums(&mut conn).await?;
     sqlx::query("PRAGMA foreign_keys = OFF").execute(&mut *conn).await?;
     let result = MIGRATOR.run(&mut *conn).await;
     sqlx::query("PRAGMA foreign_keys = ON").execute(&mut *conn).await?;
@@ -288,6 +349,34 @@ mod tests {
         tokio::runtime::Runtime::new()
             .expect("tokio runtime")
             .block_on(fut)
+    }
+
+    /// A database migrated from files with other line endings still opens; a real
+    /// change to an applied migration is still refused.
+    #[test]
+    fn a_line_ending_difference_does_not_stop_startup() {
+        use sha2::{Digest, Sha384};
+        block_on(async {
+            let pool = memory_pool().await;
+            run_migrations(&pool).await.expect("first run");
+
+            let m = MIGRATOR.iter().find(|m| m.version == 12).unwrap();
+            let other_endings = if m.sql.contains("\r\n") { m.sql.replace("\r\n", "\n") } else { m.sql.replace('\n', "\r\n") };
+            let recorded = Sha384::digest(other_endings.as_bytes()).to_vec();
+            sqlx::query("UPDATE _sqlx_migrations SET checksum = ? WHERE version = 12")
+                .bind(&recorded).execute(&pool).await.unwrap();
+            run_migrations(&pool).await.expect("line endings alone must not block startup");
+            let now: Vec<u8> = sqlx::query_scalar("SELECT checksum FROM _sqlx_migrations WHERE version = 12")
+                .fetch_one(&pool).await.unwrap();
+            assert_eq!(now.as_slice(), m.checksum.as_ref());
+
+            // An edit to 0034 is accepted; one to any other migration is not.
+            for (version, ok) in [(34, true), (13, false)] {
+                sqlx::query("UPDATE _sqlx_migrations SET checksum = X'00' WHERE version = ?")
+                    .bind(version).execute(&pool).await.unwrap();
+                assert_eq!(run_migrations(&pool).await.is_ok(), ok, "migration {}", version);
+            }
+        });
     }
 
     /// The migration chain must apply cleanly to an empty database and leave
