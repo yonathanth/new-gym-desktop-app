@@ -49,4 +49,5 @@ pub mod device_access;
 pub mod people;
 pub mod freeze;
 pub mod member_group;
+pub mod payroll;
 

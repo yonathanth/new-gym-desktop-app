@@ -744,6 +744,15 @@ pub async fn create_member_subscription(
         )));
     }
 
+    // Personal training with a trainer makes them the member's trainer; a second one
+    // with a different trainer waits until the first is cancelled.
+    let personal_training = service.category == "personal_trainer";
+    if let (true, Some(trainer)) = (personal_training, input.trainer_staff_id) {
+        crate::service::payroll::check_pt_trainer(&repo_ctx.pool, input.member_id, trainer, None)
+            .await
+            .map_err(|e| AdditionalServiceError::Validation(e.to_string()))?;
+    }
+
     // The variant's price (or the add-on's own) less any discount. A different price,
     // or dates the variant did not set, is an override.
     let base = variant.as_ref().map(|v| v.price).unwrap_or(service.price);
@@ -792,6 +801,11 @@ pub async fn create_member_subscription(
             return Err(e.into());
         }
     };
+    if let (true, Some(trainer)) = (personal_training, input.trainer_staff_id) {
+        crate::service::payroll::assign_pt_trainer(&repo_ctx.pool, input.member_id, trainer, rec.id)
+            .await
+            .map_err(|e| AdditionalServiceError::Database(e.to_string()))?;
+    }
 
     // Financial ledger integration: create income transaction if price > 0
     let mut transaction_id = None;
@@ -1272,6 +1286,10 @@ pub async fn cancel_member_additional_subscription(
         .map_err(|_| AdditionalServiceError::NotFound(format!("Subscription #{} not found", id)))?;
 
     repo::cancel_member_additional_subscription(&repo_ctx.pool, id, reason.as_deref()).await?;
+    // A cancelled personal-training add-on takes its trainer off the member.
+    crate::service::payroll::release_ended_pt_trainers(&repo_ctx.pool)
+        .await
+        .map_err(|e| AdditionalServiceError::Database(e.to_string()))?;
 
     let updated = repo::get_member_additional_subscription_by_id(&repo_ctx.pool, id).await?;
     Ok(resolve_subscription_dto(Utc::now(), updated))
@@ -1283,7 +1301,26 @@ pub async fn set_member_subscription_trainer(
     id: i64,
     trainer_staff_id: Option<i64>,
 ) -> Result<MemberAdditionalSubscriptionDto, AdditionalServiceError> {
+    let current = repo::get_member_additional_subscription_by_id(&repo_ctx.pool, id).await?;
+    let category: Option<String> = sqlx::query_scalar("SELECT category FROM additional_service WHERE id = ?")
+        .bind(current.additional_service_id)
+        .fetch_optional(&repo_ctx.pool)
+        .await
+        .map_err(|e| AdditionalServiceError::Database(e.to_string()))?;
+    let personal_training = category.as_deref() == Some("personal_trainer");
+    if let (true, Some(trainer)) = (personal_training, trainer_staff_id) {
+        crate::service::payroll::check_pt_trainer(&repo_ctx.pool, current.member_id, trainer, Some(id))
+            .await
+            .map_err(|e| AdditionalServiceError::Validation(e.to_string()))?;
+    }
     repo::set_subscription_trainer(&repo_ctx.pool, id, trainer_staff_id).await?;
+    if personal_training {
+        match trainer_staff_id {
+            Some(trainer) => crate::service::payroll::assign_pt_trainer(&repo_ctx.pool, current.member_id, trainer, id).await,
+            None => crate::service::payroll::release_ended_pt_trainers(&repo_ctx.pool).await.map(|_| ()),
+        }
+        .map_err(|e| AdditionalServiceError::Database(e.to_string()))?;
+    }
     let updated = repo::get_member_additional_subscription_by_id(&repo_ctx.pool, id).await?;
     Ok(resolve_subscription_dto(Utc::now(), updated))
 }

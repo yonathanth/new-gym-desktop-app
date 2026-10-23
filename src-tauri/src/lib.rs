@@ -168,8 +168,14 @@ pub fn run() {
             crate::service::sms::run_sms_scheduler_loop(sms_repo).await;
         });
         // Absent and inactive members: from 9:00, once a day / week / month
+        let payroll_repo = outreach_repo.clone();
         tauri::async_runtime::spawn(async move {
             crate::service::sms_outreach::run_scheduler_loop(outreach_repo).await;
+        });
+        // Payroll: payouts kept current, approvals from the website recorded, and
+        // personal-training trainers released when their add-on ends.
+        tauri::async_runtime::spawn(async move {
+            crate::service::payroll::run_scheduler_loop(payroll_repo).await;
         });
       });
 
@@ -421,6 +427,13 @@ pub fn run() {
         crate::api::user::api_user_set_sign_in_allowed,
         crate::api::settings::api_finance_start_date_get,
         crate::api::settings::api_finance_start_date_set,
+        crate::api::payroll::api_payroll_staff_get,
+        crate::api::payroll::api_payroll_profile_save,
+        crate::api::payroll::api_payroll_rule_save,
+        crate::api::payroll::api_payroll_rule_delete,
+        crate::api::payroll::api_payroll_service_shares,
+        crate::api::payroll::api_payroll_payouts,
+        crate::api::payroll::api_payroll_pull_approvals,
         crate::api::user::api_user_delete,
         crate::api::user::api_user_authenticate,
       crate::api::user::api_user_sign_out,

@@ -94,6 +94,10 @@ pub const RECORD_TABLES: &[&str] = &[
     "system_settings",
     "device_terminal",
     "notification",
+    // Payroll: profiles and rules for display, payouts for approval on the website.
+    "staff_pay_profile",
+    "staff_commission_rule",
+    "payroll_payout",
     // Inventory (protocol 4; see INVENTORY_TABLES).
     "inventory_item",
     "stock_balance",

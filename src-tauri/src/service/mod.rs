@@ -110,6 +110,7 @@ pub mod device_protocol;
 pub mod device_sync;
 pub mod device_relink;
 pub mod device_push;
+pub mod payroll;
 
 use crate::logging::ErrorContext;
 use base64::Engine;

@@ -104,7 +104,24 @@ pub async fn api_member_trainer_set(
     member_id: i64,
     trainer_staff_id: Option<i64>,
 ) -> Result<(), ApiError> {
-    sqlx::query("UPDATE member SET trainer_staff_id = ? WHERE id = ?")
+    // A trainer set by a running personal-training add-on stays until it ends.
+    if let Some((_, locked_to, end)) = crate::service::payroll::active_pt_lock(&svc.repo.pool, member_id)
+        .await
+        .map_err(ApiError::from)?
+    {
+        if trainer_staff_id != Some(locked_to) {
+            return Err(ApiError::Validation(format!(
+                "The trainer comes with this member's personal training until {}. Cancel that add-on to change it.",
+                end.get(..10).unwrap_or(&end)
+            )));
+        }
+    }
+    // Choosing a trainer by hand ends any link to an add-on, unless it is the same one.
+    sqlx::query(
+        "UPDATE member SET trainer_via_subscription_id = CASE WHEN trainer_staff_id IS ? THEN trainer_via_subscription_id END,
+                trainer_staff_id = ? WHERE id = ?",
+    )
+        .bind(trainer_staff_id)
         .bind(trainer_staff_id)
         .bind(member_id)
         .execute(&svc.repo.pool)
