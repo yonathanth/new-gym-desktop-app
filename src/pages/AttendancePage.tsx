@@ -17,7 +17,7 @@ import {
   todayLocalISO,
 } from "../utils/date";
 import { useAttendanceSessionTracking } from "../utils/attendanceSessionConfig";
-import { usePlanColors } from "../utils/planColorsConfig";
+import { tint, usePlanColors } from "../utils/planColorsConfig";
 
 type SortKey = "id" | "name" | "due" | "checked_in_at";
 
@@ -516,15 +516,11 @@ export default function AttendancePage() {
                       style={{
                         borderBottom: "1px solid var(--c-222228)",
                         transition: "background 100ms ease",
+                        // The row takes a soft tint of the member's plan color.
+                        background: planColors && it.service_color ? tint(it.service_color, 9) : undefined,
                       }}
                     >
-                      <td
-                        style={{
-                          padding: "12px 14px",
-                          // The plan's color as a stripe down the row's edge.
-                          boxShadow: planColors && it.service_color ? `inset 4px 0 0 ${it.service_color}` : undefined,
-                        }}
-                      >
+                      <td style={{ padding: "12px 14px" }}>
                         <span style={{ fontFamily: "monospace", fontSize: 12, fontWeight: 600, color: "var(--c-cbd5e1)" }}>
                           #{it.id}
                         </span>

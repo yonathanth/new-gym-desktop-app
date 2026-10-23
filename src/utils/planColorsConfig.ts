@@ -32,3 +32,8 @@ export function usePlanColors(): boolean {
   }, []);
   return enabled;
 }
+
+/** A see-through version of a plan color, for tinting a card or row behind its text. */
+export function tint(color: string, percent: number): string {
+  return `color-mix(in srgb, ${color} ${percent}%, transparent)`;
+}
