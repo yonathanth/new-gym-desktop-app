@@ -20,7 +20,6 @@ import {
 } from "../utils/date";
 import ConfirmModal from "../components/ConfirmModal";
 import StaffModal from "../components/StaffModal";
-import StaffRolesModal from "../components/StaffRolesModal";
 import { ModalShell } from "../components/ui/PageKit";
 import { useActiveAccessDevice, useDeviceBiometrics } from "../utils/accessDevice";
 import BiometricIcons from "../components/BiometricIcons";
@@ -63,7 +62,6 @@ export default function StaffPage() {
   const [historyStaffName, setHistoryStaffName] = useState("");
   const [confirmDelete, setConfirmDelete] = useState<{ id: number; name: string } | null>(null);
   const [showStaffModal, setShowStaffModal] = useState<"add" | "edit" | null>(null);
-  const [showRoles, setShowRoles] = useState(false);
 
   const [dateInput, setDateInput] = useState<string>(
     mode === "gc" ? todayLocalISO() : formatDateForInput(new Date(), calendar)
@@ -198,13 +196,6 @@ export default function StaffPage() {
         </div>
 
         <div style={{ display: "flex", gap: 8 }}>
-          <button
-            className="button ghost"
-            onClick={() => setShowRoles(true)}
-            style={{ fontSize: 13, padding: "8px 14px", fontWeight: 600 }}
-          >
-            Manage roles
-          </button>
           <button
             className="button"
             onClick={() => setShowStaffModal("add")}
@@ -691,16 +682,6 @@ export default function StaffPage() {
           onClose={() => setConfirmDelete(null)}
           confirmLabel="Delete Staff"
           danger
-        />
-      )}
-
-      {showRoles && (
-        <StaffRolesModal
-          onClose={() => {
-            setShowRoles(false);
-            // A rename moves staff to the new name, so the list may have changed.
-            fetchStaffList();
-          }}
         />
       )}
 

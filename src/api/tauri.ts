@@ -3657,19 +3657,6 @@ export async function staffRoleList(): Promise<StaffRoleDto[]> {
   return await invoke<StaffRoleDto[]>("api_staff_role_list");
 }
 
-export async function staffRoleCreate(name: string, isTrainer: boolean): Promise<void> {
-  await invoke("api_staff_role_create", { name, isTrainer });
-}
-
-/** Renames a role; staff holding the old name move with it. */
-export async function staffRoleUpdate(id: number, name: string, isTrainer: boolean): Promise<void> {
-  await invoke("api_staff_role_update", { id, name, isTrainer });
-}
-
-export async function staffRoleDelete(id: number): Promise<void> {
-  await invoke("api_staff_role_delete", { id });
-}
-
 export interface PersonRefDto {
   id: number;
   full_name: string;

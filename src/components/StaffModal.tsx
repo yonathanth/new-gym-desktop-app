@@ -370,7 +370,7 @@ export default function StaffModal({
               );
             })()}
             <div style={{ fontSize: 11, color: "var(--c-64748b)", marginTop: 4 }}>
-              Roles are managed from "Manage roles" on the Staff page.
+              A fixed list. Only Trainers can be assigned to members.
             </div>
           </div>
           <div>
