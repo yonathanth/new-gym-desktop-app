@@ -4,7 +4,7 @@ use crate::service::ServiceContext;
 use crate::service::audit;
 use crate::service::sms_outreach;
 use crate::service::sms::{
-    sms_config_get, sms_config_update, sms_history, sms_renewal_candidates, sms_send_batch,
+    refresh_delivery_statuses, sms_config_get, sms_config_update, sms_history, sms_renewal_candidates, sms_send_batch,
     sms_send_bulk, sms_send_renewal_to_members, sms_send_single, sms_send_registration_welcome,
     sms_send_renewal_thank_you, sms_send_measurement_progress, BatchResult, PersonalizedRecipient,
     RenewalCandidateDto, SmsConfigDto, SmsConfigInput, SmsError, SmsHistoryItem,
@@ -152,6 +152,12 @@ async fn audit_batch(svc: &ServiceContext, r: &BatchResult) {
         },
     )
     .await;
+}
+
+/// Looks up the delivery of recent unsettled messages now. Returns how many were updated.
+#[tauri::command]
+pub async fn api_sms_refresh_statuses(svc: State<'_, ServiceContext>) -> Result<usize, ApiError> {
+    refresh_delivery_statuses(&svc.repo).await.map_err(ApiError::from)
 }
 
 #[tauri::command]

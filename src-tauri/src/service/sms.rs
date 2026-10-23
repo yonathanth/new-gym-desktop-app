@@ -1,8 +1,9 @@
 //! SMS through SMS Ethiopia (https://smsethiopia.com).
 //!
 //! Every message goes out one at a time through the v2 send endpoint, which answers
-//! with a message id; delivery is looked up later by that id. The sender name is not
-//! sent: it belongs to the SMS Ethiopia campaign the API key was created under.
+//! with a message id; delivery is looked up by that id every minute while a message is
+//! unsettled, and whenever the history is opened. The sender name is not sent: it
+//! belongs to the SMS Ethiopia campaign the API key was created under.
 //!
 //! Each kind of message is switched on or off in Settings. The automatic ones (renewal
 //! reminders here, absent and inactive members in `sms_outreach`) run from 9:00 local
@@ -28,7 +29,8 @@ const BATCH_PAUSE: Duration = Duration::from_millis(150);
 /// Automatic runs start at this local hour.
 const RUN_FROM_HOUR: u32 = 9;
 /// How often the scheduler looks whether a run is due and refreshes delivery statuses.
-const CHECK_EVERY_SECS: u64 = 600;
+/// Cheap when nothing is pending: no request is made then.
+const CHECK_EVERY_SECS: u64 = 60;
 
 static HTTP: Lazy<reqwest::Client> = Lazy::new(|| {
     reqwest::Client::builder()

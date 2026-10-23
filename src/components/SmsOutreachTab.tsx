@@ -7,6 +7,7 @@ import {
   type OutreachConfig,
   type OutreachKind,
 } from "../api/tauri";
+import SmsLengthHint from "./SmsLengthHint";
 
 const DEFAULT_ABSENCE =
   "Hi {name}, we haven't seen you at the gym for {days} days. We miss you! Come back and keep your progress going.";
@@ -273,6 +274,9 @@ export default function SmsOutreachTab({ onSent }: { onSent?: () => void }) {
             Placeholders: {"{name}"}, {"{days}"}, {"{service}"}, {"{gym}"}. Starts as the message saved in Settings; edits here apply to this send only.
           </p>
           <p style={{ ...hint, color: "var(--c-cbd5e1)" }}>Preview: {preview(template, fallback, list[0])}</p>
+          <p style={hint}>
+            <SmsLengthHint text={preview(template, fallback, list[0])} />
+          </p>
         </div>
 
         <div style={{ marginTop: 16, display: "flex", alignItems: "center", gap: 12 }}>

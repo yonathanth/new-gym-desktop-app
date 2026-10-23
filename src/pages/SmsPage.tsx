@@ -4,6 +4,7 @@ import {
   smsSendBulk,
   smsSendPersonalized,
   smsHistory,
+  smsRefreshStatuses,
   smsRenewalCandidates,
   smsSendRenewalToMembers,
   memberList,
@@ -14,6 +15,7 @@ import {
 } from "../api/tauri";
 import { formatDate } from "../utils/date";
 import SmsOutreachTab from "../components/SmsOutreachTab";
+import SmsLengthHint from "../components/SmsLengthHint";
 import { useCalendar } from "../CalendarContext";
 
 type Tab = "send" | "renewal" | "outreach" | "history";
@@ -88,6 +90,8 @@ export default function SmsPage() {
     setHistoryLoading(true);
     setError(null);
     try {
+      // Delivery is looked up first, so what is shown is current; offline it just shows the last known state.
+      await smsRefreshStatuses().catch(() => 0);
       const { items, total } = await smsHistory(
         historyDays,
         historyLimit,
@@ -105,6 +109,14 @@ export default function SmsPage() {
   useEffect(() => {
     if (activeTab === "history") loadHistory();
   }, [activeTab, historyDays, historyPage, loadHistory]);
+
+  // While the history is open and something is still on its way, check again every 30 seconds.
+  const historyHasPending = historyItems.some((h) => h.status === "queued" || h.status === "sent");
+  useEffect(() => {
+    if (activeTab !== "history" || !historyHasPending) return;
+    const id = setInterval(loadHistory, 30_000);
+    return () => clearInterval(id);
+  }, [activeTab, historyHasPending, loadHistory]);
 
   const loadCandidates = useCallback(async () => {
     setCandidatesLoading(true);
@@ -173,6 +185,15 @@ export default function SmsPage() {
         c.phone_number.toLowerCase().includes(q)
     );
   }, [candidates, candidateSearch]);
+
+  /** {name} is counted as the longest selected member's name. */
+  const longestSelectedName = useMemo(
+    () =>
+      memberListForPick
+        .filter((m) => selectedMemberIds.has(m.id))
+        .reduce((a, m) => (m.full_name.trim().length > a.length ? m.full_name.trim() : a), "Abebe Kebede"),
+    [memberListForPick, selectedMemberIds]
+  );
 
   const filteredHistory = useMemo(() => {
     if (!historySearch.trim()) return historyItems;
@@ -519,9 +540,7 @@ export default function SmsPage() {
                   <label style={{ fontSize: 13, fontWeight: 600, color: "var(--c-ffffff)" }}>
                     SMS Content
                   </label>
-                  <span style={{ fontSize: 11, color: "var(--c-94a3b8)" }}>
-                    {memberMessage.length} chars • {Math.max(1, Math.ceil(memberMessage.length / 160))} SMS
-                  </span>
+                  <SmsLengthHint text={memberMessage.replace(/\{name\}/g, longestSelectedName)} />
                 </div>
 
                 <span style={{ fontSize: 11, color: "var(--c-94a3b8)" }}>
@@ -604,9 +623,7 @@ export default function SmsPage() {
                   <label style={{ fontSize: 13, fontWeight: 600, color: "var(--c-ffffff)" }}>
                     Message Content
                   </label>
-                  <span style={{ fontSize: 11, color: "var(--c-94a3b8)" }}>
-                    {singleMessage.length} chars • {Math.max(1, Math.ceil(singleMessage.length / 160))} SMS
-                  </span>
+                  <SmsLengthHint text={singleMessage} />
                 </div>
                 <textarea
                   className="input"
@@ -667,9 +684,7 @@ export default function SmsPage() {
                   <label style={{ fontSize: 13, fontWeight: 600, color: "var(--c-ffffff)" }}>
                     Message Content
                   </label>
-                  <span style={{ fontSize: 11, color: "var(--c-94a3b8)" }}>
-                    {bulkMessage.length} chars
-                  </span>
+                  <SmsLengthHint text={bulkMessage} />
                 </div>
                 <textarea
                   className="input"

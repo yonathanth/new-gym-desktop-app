@@ -2347,6 +2347,11 @@ export interface SmsHistoryItem {
   error_message: string | null;
 }
 
+/** Looks up the delivery of recent unsettled messages now; returns how many changed. */
+export async function smsRefreshStatuses(): Promise<number> {
+  return await invoke<number>("api_sms_refresh_statuses");
+}
+
 export async function smsHistory(
   days?: number,
   limit?: number,

@@ -7,6 +7,7 @@ import {
   type OutreachConfig,
   type SmsConfigDto,
 } from "../api/tauri";
+import SmsLengthHint from "./SmsLengthHint";
 
 /**
  * Every kind of SMS the app sends, switched on or off in one place.
@@ -92,17 +93,6 @@ function fill(template: string, fallback: string): string {
   return (template.trim() || fallback).replace(/\{(\w+)\}/g, (m, k: string) => SAMPLE[k] ?? m);
 }
 
-/** Characters SMS can carry at the cheaper GSM rate; anything else makes the whole
- * message Unicode (70 characters per SMS instead of 160). */
-const GSM = /^[A-Za-z0-9 \r\n@£$¥èéùìòÇØøÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ!"#¤%&'()*+,\-./:;<=>?¡ÄÖÑÜ§¿äöñüà^{}\\[~\]|€]*$/;
-
-function smsCount(text: string): { chars: number; parts: number; unicode: boolean } {
-  const unicode = !GSM.test(text);
-  const chars = [...text].length;
-  const [one, many] = unicode ? [70, 67] : [160, 153];
-  return { chars, parts: chars <= one ? 1 : Math.ceil(chars / many), unicode };
-}
-
 function errorText(e: unknown, fallback: string): string {
   const err = e as { message?: string; data?: unknown };
   return err?.message ?? (typeof err?.data === "string" ? err.data : null) ?? (String(e) || fallback);
@@ -133,7 +123,6 @@ function MessageRow({
   children?: React.ReactNode;
 }) {
   const preview = fill(template, fallback);
-  const count = smsCount(preview);
   return (
     <div style={{ borderTop: "1px solid var(--c-27272e)", paddingTop: 16, marginTop: 16 }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 16 }}>
@@ -182,9 +171,12 @@ function MessageRow({
               style={{ ...inputStyle, width: "100%", resize: "vertical", fontFamily: "inherit", lineHeight: 1.5 }}
             />
             <p style={{ ...hint, color: "var(--c-cbd5e1)" }}>Preview: {preview}</p>
-            <p style={{ ...hint, color: count.parts > 1 || count.unicode ? "var(--c-fbbf24)" : hint.color }}>
-              About {count.chars} characters, {count.parts} SMS per member
-              {count.unicode ? " (Amharic, emoji or special characters: 70 characters per SMS)" : ""}. Leave empty for the default.
+            <p style={{ ...hint, display: "grid", gap: 2 }}>
+              <SmsLengthHint text={preview} />
+              <span>
+                Counted on the preview; real names and dates can be longer, so leave some room. Leave empty for the
+                default.
+              </span>
             </p>
           </div>
         </div>
