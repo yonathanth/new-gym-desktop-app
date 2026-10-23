@@ -22,7 +22,8 @@ export function describeQty(base: number, u: InventoryUnits): string {
     const packs = Math.floor(base / upp);
     const units = base % upp;
     const p = `${packs} ${plural(packs, u.pack_name!)}`;
-    return units === 0 ? p : `${p} + ${units} ${plural(units, u.unit_name)}`;
+    // The total in single units, so nobody has to multiply.
+    return `${units === 0 ? p : `${p} + ${units} ${plural(units, u.unit_name)}`} (${base} ${plural(base, u.unit_name)})`;
   }
   return `${base} ${plural(base, u.unit_name)}`;
 }

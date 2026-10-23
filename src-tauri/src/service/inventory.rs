@@ -52,6 +52,14 @@ impl Actor {
             Err(InventoryError::Forbidden("This needs a supervisor or manager account".into()))
         }
     }
+
+    fn require_admin(&self) -> Result<()> {
+        if matches!(self.role.as_str(), "admin" | "root") {
+            Ok(())
+        } else {
+            Err(InventoryError::Forbidden("Only a manager (admin) account can delete inventory records".into()))
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1049,6 +1057,85 @@ pub async fn return_to_store(
 }
 
 // ---------------------------------------------------------------------------
+// Deleting mistakes (admins only)
+// ---------------------------------------------------------------------------
+
+/// Store-only entries: they never involved anyone else, so taking one out leaves
+/// no hand-over or sale pointing at stock that was never there.
+const STORE_ONLY: &[&str] = &["stock_in", "adjust_in", "adjust_out", "asset_add", "asset_dispose"];
+
+/// Deletes a store entry made by mistake (stock added twice, a wrong correction) and
+/// undoes its effect on the store count. Refused if the stock it added has already
+/// left the store. The deletion itself is recorded in the activity log by the caller.
+pub async fn delete_store_entry(pool: &SqlitePool, actor: &Actor, movement_id: i64) -> Result<MovementDto> {
+    actor.require_admin()?;
+    let before = movement(pool, movement_id).await?;
+    if !STORE_ONLY.contains(&before.movement_type.as_str()) {
+        return Err(InventoryError::Validation(
+            "Only stock added to or taken from the store can be deleted. Hand-overs and sales are \
+             undone by cancelling, returning or voiding them."
+                .into(),
+        ));
+    }
+    let mut tx = pool.begin().await?;
+    let item = load_item(&mut tx, before.item_id).await?;
+    let delta = if before.to_bucket == "store" { -before.qty_base } else { before.qty_base };
+    shift(&mut tx, &item, None, delta).await.map_err(|_| {
+        InventoryError::Conflict(
+            "That stock has already left the store, so this entry cannot be deleted. Return it to the \
+             store first, or correct the count instead."
+                .into(),
+        )
+    })?;
+    sqlx::query("DELETE FROM stock_movement WHERE id = ?")
+        .bind(movement_id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(before)
+}
+
+/// Deletes a product or asset created by mistake, with its store entries. Refused once
+/// it has been handed to anyone or sold: then its history matters, and it is
+/// deactivated instead.
+pub async fn delete_item(pool: &SqlitePool, actor: &Actor, item_id: i64) -> Result<ItemDto> {
+    actor.require_admin()?;
+    let before = get_item(pool, item_id).await?;
+    let placeholders = STORE_ONLY.iter().map(|_| "?").collect::<Vec<_>>().join(", ");
+    let sql = format!(
+        "SELECT (SELECT COUNT(*) FROM stock_movement WHERE item_id = ? AND type NOT IN ({})) \
+              + (SELECT COUNT(*) FROM stock_assignment WHERE item_id = ?) \
+              + (SELECT COUNT(*) FROM stock_count WHERE item_id = ?)",
+        placeholders
+    );
+    let mut q = sqlx::query_scalar::<_, i64>(&sql).bind(item_id);
+    for t in STORE_ONLY {
+        q = q.bind(*t);
+    }
+    let used = q.bind(item_id).bind(item_id).fetch_one(pool).await?;
+    if used > 0 {
+        return Err(InventoryError::Validation(format!(
+            "{} has been handed out or sold, so its history is kept. Edit it and untick \"On sale\" \
+             to retire it instead.",
+            before.name
+        )));
+    }
+    let mut tx = pool.begin().await?;
+    for table in ["stock_movement", "stock_balance"] {
+        sqlx::query(&format!("DELETE FROM {} WHERE item_id = ?", table))
+            .bind(item_id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    sqlx::query("DELETE FROM inventory_item WHERE id = ?")
+        .bind(item_id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(before)
+}
+
+// ---------------------------------------------------------------------------
 // Sales: what is left decides what was sold
 // ---------------------------------------------------------------------------
 
@@ -1548,6 +1635,52 @@ mod tests {
             assert!(adjust_stock(&pool, &sup, w.id, "out", q(0, 1), " ".into()).await.is_err(), "reason required");
             adjust_stock(&pool, &sup, w.id, "out", q(0, 1), "broken".into()).await.unwrap();
             assert_eq!(get_item(&pool, w.id).await.unwrap().store_qty, 11);
+            assert!(verify(&pool).await.unwrap().is_empty());
+        });
+    }
+
+    #[test]
+    fn only_admins_delete_mistakes_and_only_while_nothing_depends_on_them() {
+        block_on(async {
+            let pool = crate::db::test_pool().await;
+            let admin = user(&pool, "boss", "admin").await;
+            let sup = user(&pool, "sup", "supervisor").await;
+            let w = water(&pool, &sup).await;
+            let twice = add_stock(&pool, &sup, w.id, q(5, 0), None).await.unwrap();
+            add_stock(&pool, &sup, w.id, q(5, 0), None).await.unwrap();
+
+            assert!(matches!(delete_store_entry(&pool, &sup, twice.id).await, Err(InventoryError::Forbidden(_))));
+            delete_store_entry(&pool, &admin, twice.id).await.unwrap();
+            assert_eq!(get_item(&pool, w.id).await.unwrap().store_qty, 20);
+            assert!(verify(&pool).await.unwrap().is_empty());
+
+            // Stock that has left the store cannot be un-added.
+            let a = assign(&pool, &sup, AssignInput { item_id: w.id, to_user_id: sup.user_id, qty: q(5, 0), note: None })
+                .await
+                .unwrap();
+            let left = list_movements(&pool, &ListFilter { item_id: Some(w.id), movement_type: Some("stock_in".into()), ..Default::default() })
+                .await
+                .unwrap();
+            assert!(matches!(delete_store_entry(&pool, &admin, left[0].id).await, Err(InventoryError::Conflict(_))));
+            // Nor can a hand-over be deleted, or an item that has been handed out.
+            let handover = list_movements(&pool, &ListFilter { item_id: Some(w.id), movement_type: Some("assign_out".into()), ..Default::default() })
+                .await
+                .unwrap();
+            assert!(delete_store_entry(&pool, &admin, handover[0].id).await.is_err());
+            assert_eq!(a.status, "accepted");
+            assert!(delete_item(&pool, &admin, w.id).await.is_err());
+
+            // A product only ever stocked is deleted whole.
+            let juice = create_item(&pool, &sup, ItemInput {
+                kind: "sellable".into(), name: "Juice".into(), sku: None, unit_name: None, pack_name: None,
+                units_per_pack: None, unit_price: Some(30.0), pack_price: None, asset_location: None,
+                asset_condition: None, asset_serial: None, notes: None, is_active: None,
+            })
+            .await
+            .unwrap();
+            add_stock(&pool, &sup, juice.id, q(0, 6), None).await.unwrap();
+            delete_item(&pool, &admin, juice.id).await.unwrap();
+            assert!(get_item(&pool, juice.id).await.is_err());
             assert!(verify(&pool).await.unwrap().is_empty());
         });
     }

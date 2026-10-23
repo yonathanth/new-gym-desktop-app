@@ -381,3 +381,33 @@ pub async fn api_inventory_void(
     .await;
     Ok(c)
 }
+
+// ---------------------------------------------------------------------------
+// Deleting mistakes (admins only; the deletion stays in the activity log)
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+pub async fn api_inventory_movement_delete(
+    svc: State<'_, ServiceContext>,
+    movement_id: i64,
+) -> Result<(), ApiError> {
+    let a = actor(&svc)?;
+    let m = inv::delete_store_entry(&svc.repo.pool, &a, movement_id).await?;
+    log(
+        &svc,
+        "delete",
+        "stock_movement",
+        m.id,
+        format!("Deleted a mistaken store entry: {} of {} ({})", qty_text(&m), m.item_name, m.movement_type),
+    )
+    .await;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn api_inventory_item_delete(svc: State<'_, ServiceContext>, item_id: i64) -> Result<(), ApiError> {
+    let a = actor(&svc)?;
+    let item = inv::delete_item(&svc.repo.pool, &a, item_id).await?;
+    log(&svc, "delete", "inventory_item", item.id, format!("Deleted {} '{}'", item.kind, item.name)).await;
+    Ok(())
+}

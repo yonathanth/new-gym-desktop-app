@@ -5,7 +5,9 @@ import {
   inventoryCounts,
   inventoryHolders,
   inventoryHoldings,
+  inventoryItemDelete,
   inventoryItems,
+  inventoryMovementDelete,
   inventoryMovements,
   inventoryRespond,
   inventoryVerify,
@@ -18,6 +20,7 @@ import {
   type StockMovementDto,
 } from "../api/tauri";
 import { useAuth } from "../AuthContext";
+import ConfirmModal from "../components/ConfirmModal";
 import {
   Badge,
   CardGrid,
@@ -41,6 +44,7 @@ import {
   ItemModal,
   ReportRemainingModal,
   ReturnModal,
+  RowMenu,
   StockModal,
   VoidCountModal,
 } from "../components/InventoryModals";
@@ -95,7 +99,7 @@ function Actions({ children }: { children: ReactNode }) {
 const small = { fontSize: 12, padding: "5px 10px" };
 
 export default function InventoryPage() {
-  const { currentUser, canManageStaff } = useAuth();
+  const { currentUser, canManageStaff, isManager: isAdmin } = useAuth();
   const me = currentUser?.id ?? 0;
   const manager = canManageStaff;
   const [tab, setTab] = useState<Tab>("mine");
@@ -113,6 +117,10 @@ export default function InventoryPage() {
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [busyId, setBusyId] = useState<number | null>(null);
   const [issues, setIssues] = useState<string[] | null>(null);
+  // Deleting is for mistakes only, and for admins only.
+  const [toDelete, setToDelete] = useState<
+    { kind: "item"; item: InventoryItemDto } | { kind: "entry"; movement: StockMovementDto } | null
+  >(null);
 
   const load = useCallback(async () => {
     setError(null);
@@ -185,6 +193,27 @@ export default function InventoryPage() {
       setBusyId(null);
     }
   };
+
+  const confirmDelete = async () => {
+    const d = toDelete;
+    setToDelete(null);
+    if (!d) return;
+    try {
+      if (d.kind === "item") {
+        await inventoryItemDelete(d.item.id);
+        changed(`Deleted ${d.item.name}`);
+      } else {
+        await inventoryMovementDelete(d.movement.id);
+        setMovements((ms) => ms.filter((m) => m.id !== d.movement.id));
+        changed(`Deleted the entry for ${describeQty(d.movement.qty_base, d.movement)} of ${d.movement.item_name}`);
+      }
+    } catch (e) {
+      setError(errorText(e, "Could not delete it"));
+    }
+  };
+
+  /** Entries that only ever touched the store: the only ones an admin may delete. */
+  const storeOnly = (t: string) => ["stock_in", "adjust_in", "adjust_out", "asset_add", "asset_dispose"].includes(t);
 
   const verify = async () => {
     try {
@@ -394,6 +423,7 @@ export default function InventoryPage() {
                       <button type="button" className="button ghost" style={small} onClick={() => setDialog({ kind: "item", item: i, itemKind: "sellable" })}>
                         Edit
                       </button>
+                      {isAdmin && <RowMenu items={[{ label: "Delete product", danger: true, onClick: () => setToDelete({ kind: "item", item: i }) }]} />}
                     </Actions>
                   )}
                 </td>
@@ -545,6 +575,7 @@ export default function InventoryPage() {
                       <button type="button" className="button ghost" style={small} onClick={() => setDialog({ kind: "item", item: i, itemKind: "asset" })}>
                         Edit
                       </button>
+                      {isAdmin && <RowMenu items={[{ label: "Delete asset", danger: true, onClick: () => setToDelete({ kind: "item", item: i }) }]} />}
                     </Actions>
                   )}
                 </td>
@@ -573,7 +604,7 @@ export default function InventoryPage() {
           {movements.length === 0 ? (
             <EmptyState title="No stock movements yet" />
           ) : (
-            <Table head={["When", "Item", "What", "Quantity", "From", "To", "By", "Note"]} minWidth={960}>
+            <Table head={["When", "Item", "What", "Quantity", "From", "To", "By", "Note", ""]} minWidth={960}>
               {movements.map((m) => (
                 <tr key={m.id}>
                   <td style={TD}>{when(m.created_at)}</td>
@@ -587,12 +618,33 @@ export default function InventoryPage() {
                   <td style={TD}>{m.to_bucket === "holder" || m.to_bucket === "pending" ? `${m.to_bucket === "pending" ? "pending: " : ""}${m.to_username ?? ""}` : m.to_bucket}</td>
                   <td style={TD}>{m.actor_username}</td>
                   <td style={{ ...TD, color: UI.faint }}>{m.reason}</td>
+                  <td style={TD}>
+                    {isAdmin && storeOnly(m.type) && (
+                      <RowMenu items={[{ label: "Delete this entry", danger: true, onClick: () => setToDelete({ kind: "entry", movement: m }) }]} />
+                    )}
+                  </td>
                 </tr>
               ))}
             </Table>
           )}
         </>
       )}
+
+      <ConfirmModal
+        open={!!toDelete}
+        danger
+        title={toDelete?.kind === "item" ? `Delete ${toDelete.item.name}?` : "Delete this stock entry?"}
+        message={
+          toDelete?.kind === "item"
+            ? "Only for something added by mistake. It and its store stock are removed. Anything already handed out or sold cannot be deleted; retire it instead."
+            : toDelete
+              ? `${MOVEMENT_LABELS[toDelete.movement.type] ?? toDelete.movement.type}: ${describeQty(toDelete.movement.qty_base, toDelete.movement)} of ${toDelete.movement.item_name}. The store count is put back as if it never happened. The deletion is kept in the activity log.`
+              : undefined
+        }
+        confirmLabel="Delete"
+        onConfirm={confirmDelete}
+        onClose={() => setToDelete(null)}
+      />
 
       {dialog?.kind === "item" && (
         <ItemModal item={dialog.item} kind={dialog.itemKind} onClose={() => setDialog(null)} onSaved={() => changed("Saved")} />

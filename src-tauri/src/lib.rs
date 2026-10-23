@@ -486,6 +486,8 @@ pub fn run() {
         crate::api::inventory::api_inventory_return,
         crate::api::inventory::api_inventory_report,
         crate::api::inventory::api_inventory_void,
+        crate::api::inventory::api_inventory_movement_delete,
+        crate::api::inventory::api_inventory_item_delete,
         // Discounts
         crate::api::discount::api_discount_list,
         crate::api::discount::api_discount_get_by_id,

@@ -4471,3 +4471,13 @@ export async function inventoryReport(input: {
 export async function inventoryVoid(countId: number, reason: string): Promise<StockCountDto> {
   return await invoke<StockCountDto>("api_inventory_void", { countId, reason });
 }
+
+/** Admin only: deletes a store entry added by mistake and undoes its effect. */
+export async function inventoryMovementDelete(movementId: number): Promise<void> {
+  return await invoke<void>("api_inventory_movement_delete", { movementId });
+}
+
+/** Admin only: deletes a product or asset that was never handed out or sold. */
+export async function inventoryItemDelete(itemId: number): Promise<void> {
+  return await invoke<void>("api_inventory_item_delete", { itemId });
+}

@@ -1,4 +1,5 @@
-import { useEffect, useState, type CSSProperties, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import {
   inventoryAddStock,
   inventoryAdjust,
@@ -64,7 +65,7 @@ export function QtyFields({
   return (
     <Field
       label={label}
-      hint={packs ? `1 ${units.pack_name} = ${units.units_per_pack} ${units.unit_name}s. Total: ${describeQty(total, units)}` : undefined}
+      hint={packs ? `1 ${units.pack_name} = ${units.units_per_pack} ${units.unit_name}s` : undefined}
     >
       <div style={{ display: "flex", gap: 10 }}>
         {packs && (
@@ -97,6 +98,13 @@ export function QtyFields({
           />
           <div style={{ fontSize: 11.5, color: UI.muted, marginTop: 3 }}>{units.unit_name}s</div>
         </div>
+        {packs && (
+          // Worked out as you type, so packs and loose units never need adding by hand.
+          <div style={{ flex: 1, alignSelf: "flex-start", textAlign: "center", padding: "6px 0" }}>
+            <div style={{ fontSize: 18, fontWeight: 700, color: UI.text, fontFamily: "monospace" }}>= {total}</div>
+            <div style={{ fontSize: 11.5, color: UI.muted, marginTop: 3 }}>{units.unit_name}s in total</div>
+          </div>
+        )}
       </div>
     </Field>
   );
@@ -638,5 +646,105 @@ export function VoidCountModal({
         </Field>
       </form>
     </ModalShell>
+  );
+}
+
+/** A "⋮" button opening a small menu, for actions kept out of the way.
+ *
+ *  The menu is rendered through a portal into `document.body`, positioned from the trigger
+ *  button's own screen coordinates (`position: fixed`) rather than as a normal
+ *  `position: absolute` child of the row. Table rows live inside TableCard's `overflow: hidden`
+ *  card and `overflowX: auto` scroll strip (see PageKit.tsx) — an absolutely-positioned menu
+ *  there gets clipped by those ancestors whenever it would extend past the table's own box (e.g.
+ *  the last couple of rows), which is exactly what made "Delete" look like it was missing. A
+ *  portal escapes that clipping and any ancestor stacking context entirely. */
+export function RowMenu({ items }: { items: Array<{ label: string; danger?: boolean; onClick: () => void }> }) {
+  const [open, setOpen] = useState(false);
+  const [coords, setCoords] = useState<{ top: number; right: number } | null>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const close = () => setOpen(false);
+    // capture phase: also closes on scroll of any ancestor (table's own overflowX strip
+    // included), not just window-level scroll, so the menu never drifts away from the button.
+    window.addEventListener("click", close);
+    window.addEventListener("scroll", close, true);
+    window.addEventListener("resize", close);
+    return () => {
+      window.removeEventListener("click", close);
+      window.removeEventListener("scroll", close, true);
+      window.removeEventListener("resize", close);
+    };
+  }, [open]);
+
+  if (items.length === 0) return null;
+
+  return (
+    <div style={{ position: "relative", display: "inline-block" }}>
+      <button
+        ref={buttonRef}
+        type="button"
+        className="button ghost"
+        aria-label="More actions"
+        onClick={(e) => {
+          e.stopPropagation();
+          if (!open) {
+            const rect = buttonRef.current?.getBoundingClientRect();
+            if (rect) setCoords({ top: rect.bottom + 4, right: window.innerWidth - rect.right });
+          }
+          setOpen((o) => !o);
+        }}
+        style={{ fontSize: 14, padding: "3px 9px", lineHeight: 1 }}
+      >
+        ⋮
+      </button>
+      {open && coords &&
+        createPortal(
+          <div
+            role="menu"
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              position: "fixed",
+              top: coords.top,
+              right: coords.right,
+              zIndex: 9999,
+              minWidth: 170,
+              background: UI.surfaceRaised,
+              border: `1px solid ${UI.border}`,
+              borderRadius: 8,
+              padding: 4,
+              boxShadow: "0 10px 30px rgba(var(--rgb-shade), calc(0.5 * var(--shade-k)))",
+            }}
+          >
+            {items.map((it) => (
+              <button
+                key={it.label}
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setOpen(false);
+                  it.onClick();
+                }}
+                style={{
+                  display: "block",
+                  width: "100%",
+                  textAlign: "left",
+                  background: "transparent",
+                  border: "none",
+                  borderRadius: 6,
+                  padding: "7px 10px",
+                  fontSize: 12.5,
+                  cursor: "pointer",
+                  color: it.danger ? UI.red : UI.text3,
+                }}
+              >
+                {it.label}
+              </button>
+            ))}
+          </div>,
+          document.body,
+        )}
+    </div>
   );
 }
