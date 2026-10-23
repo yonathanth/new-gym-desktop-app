@@ -29,7 +29,7 @@ import { parseInputToISO, formatDateForInput, todayLocalISO } from "../utils/dat
 import { useCalendar } from "../CalendarContext";
 import LinkRelativesModal from "./LinkRelativesModal";
 import TrainerSelect from "./TrainerSelect";
-import { memberTrainerGet, memberTrainerSet } from "../api/tauri";
+import { memberTrainerGet, memberTrainerLock, memberTrainerSet } from "../api/tauri";
 import { membersOnPhone, type MemberOnPhoneDto } from "../api/tauri";
 import {
   getMemberFieldsConfig,
@@ -126,20 +126,24 @@ export default function MemberModal({
   // edit only writes it when it actually changed.
   const [trainerStaffId, setTrainerStaffId] = useState<number | null>(null);
   const [initialTrainerId, setInitialTrainerId] = useState<number | null>(null);
+  // A running personal-training add-on holds the trainer until its last day.
+  const [trainerLock, setTrainerLock] = useState<{ name: string; until: string } | null>(null);
 
   useEffect(() => {
     if (!open) return;
+    setTrainerLock(null);
     if (!initial) {
       setTrainerStaffId(null);
       setInitialTrainerId(null);
       return;
     }
     let cancelled = false;
-    memberTrainerGet(initial.id)
-      .then((t) => {
+    Promise.all([memberTrainerGet(initial.id), memberTrainerLock(initial.id).catch(() => null)])
+      .then(([t, until]) => {
         if (cancelled) return;
         setTrainerStaffId(t?.id ?? null);
         setInitialTrainerId(t?.id ?? null);
+        setTrainerLock(t && until ? { name: t.full_name, until } : null);
       })
       .catch(() => {});
     return () => {
@@ -1527,7 +1531,16 @@ export default function MemberModal({
         {/* The member's own trainer: optional, from staff whose role is a trainer role. */}
         <div style={{ marginTop: 12 }}>
           <label className="label">Trainer (optional)</label>
-          <TrainerSelect value={trainerStaffId} onChange={setTrainerStaffId} style={{ width: "100%" }} />
+          {trainerLock ? (
+            <div style={{ fontSize: 13, color: "var(--c-e2e8f0)" }}>
+              {trainerLock.name}
+              <div style={{ fontSize: 11.5, color: "var(--c-94a3b8)", marginTop: 3 }}>
+                Comes with their personal training until {trainerLock.until}. Cancel that add-on to change the trainer.
+              </div>
+            </div>
+          ) : (
+            <TrainerSelect value={trainerStaffId} onChange={setTrainerStaffId} style={{ width: "100%" }} />
+          )}
         </div>
 
         {/* Promotional Discount Selector */}

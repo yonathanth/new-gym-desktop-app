@@ -20,6 +20,9 @@ import {
 } from "../utils/date";
 import ConfirmModal from "../components/ConfirmModal";
 import StaffModal from "../components/StaffModal";
+import StaffPayModal from "../components/StaffPayModal";
+import PayrollOverviewModal from "../components/PayrollOverviewModal";
+import { useAuth } from "../AuthContext";
 import { ModalShell } from "../components/ui/PageKit";
 import { useActiveAccessDevice, useDeviceBiometrics } from "../utils/accessDevice";
 import BiometricIcons from "../components/BiometricIcons";
@@ -47,6 +50,10 @@ function formatTime(iso: string): string {
 export default function StaffPage() {
   const { mode } = useCalendar();
   const calendar = useMemo(() => ({ calendar: mode as "gc" | "et" }), [mode]);
+  // Pay decides what people earn: managers (admin accounts) only.
+  const { isManager } = useAuth();
+  const [payStaff, setPayStaff] = useState<StaffDto | null>(null);
+  const [showPayroll, setShowPayroll] = useState(false);
 
   const [activeTab, setActiveTab] = useState<TabId>("list");
   const [search, setSearch] = useState("");
@@ -196,6 +203,15 @@ export default function StaffPage() {
         </div>
 
         <div style={{ display: "flex", gap: 8 }}>
+          {isManager && (
+            <button
+              className="button ghost"
+              onClick={() => setShowPayroll(true)}
+              style={{ fontSize: 13, padding: "8px 16px", fontWeight: 600 }}
+            >
+              Payroll
+            </button>
+          )}
           <button
             className="button"
             onClick={() => setShowStaffModal("add")}
@@ -646,6 +662,16 @@ export default function StaffPage() {
                   Edit Profile
                 </button>
 
+                {isManager && (
+                  <button
+                    className="button ghost"
+                    onClick={() => setPayStaff(selectedStaff)}
+                    style={{ width: "100%", fontSize: 13, padding: "8px 12px" }}
+                  >
+                    Pay &amp; revenue shares
+                  </button>
+                )}
+
                 <button
                   className="button ghost"
                   style={{ width: "100%", fontSize: 13, padding: "8px 12px", color: "var(--c-f87171)" }}
@@ -657,6 +683,9 @@ export default function StaffPage() {
             </div>
         </ModalShell>
       )}
+
+      {payStaff && <StaffPayModal staff={payStaff} onClose={() => setPayStaff(null)} />}
+      {showPayroll && <PayrollOverviewModal onClose={() => setShowPayroll(false)} />}
 
       {/* Attendance History Modal */}
       {showHistoryModal && historyStaffId !== null && (

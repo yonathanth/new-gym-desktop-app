@@ -98,6 +98,16 @@ pub async fn api_member_trainer_get(
     Ok(row.map(|(id, full_name, role)| PersonRefDto { id, full_name, role }))
 }
 
+/// The last day of a running personal-training add-on that holds the member's trainer,
+/// if there is one; the trainer cannot be changed until then.
+#[tauri::command]
+pub async fn api_member_trainer_lock(svc: State<'_, ServiceContext>, member_id: i64) -> Result<Option<String>, ApiError> {
+    Ok(crate::service::payroll::active_pt_lock(&svc.repo.pool, member_id)
+        .await
+        .map_err(ApiError::from)?
+        .map(|(_, _, end)| end.get(..10).unwrap_or(&end).to_string()))
+}
+
 #[tauri::command]
 pub async fn api_member_trainer_set(
     svc: State<'_, ServiceContext>,

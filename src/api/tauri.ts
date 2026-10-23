@@ -3687,6 +3687,11 @@ export async function memberTrainerGet(memberId: number): Promise<PersonRefDto |
   return await invoke<PersonRefDto | null>("api_member_trainer_get", { memberId });
 }
 
+/** Last day of the personal training that holds the member's trainer, or null. */
+export async function memberTrainerLock(memberId: number): Promise<string | null> {
+  return await invoke<string | null>("api_member_trainer_lock", { memberId });
+}
+
 export async function memberTrainerSet(memberId: number, trainerStaffId: number | null): Promise<void> {
   await invoke("api_member_trainer_set", { memberId, trainerStaffId });
 }
@@ -4486,4 +4491,98 @@ export async function inventoryMovementDelete(movementId: number): Promise<void>
 /** Admin only: deletes a product or asset that was never handed out or sold. */
 export async function inventoryItemDelete(itemId: number): Promise<void> {
   return await invoke<void>("api_inventory_item_delete", { itemId });
+}
+
+// ---- Payroll and revenue sharing (admin only) ----
+
+export interface PayProfile {
+  staff_id: number;
+  /** none | monthly (fixed per period) | daily (per day checked in) */
+  base_type: "none" | "monthly" | "daily";
+  base_amount: number;
+  /** monthly on the start day, or every cycle_days days */
+  cycle: "monthly" | "days";
+  cycle_days: number;
+  /** YYYY-MM-DD */
+  cycle_start: string;
+  deduct_absence: boolean;
+  /** ISO weekdays, 1 = Monday */
+  work_days: number[];
+  active: boolean;
+}
+
+export type CommissionScope = "assigned_members" | "addon_trainer" | "drop_in_instructor" | "service";
+export type CommissionTarget = "plan" | "addon" | "drop_in";
+
+export interface CommissionRule {
+  id: number;
+  staff_id: number;
+  scope: CommissionScope;
+  target_kind: CommissionTarget | null;
+  target_id: number | null;
+  rate_type: "percent" | "fixed";
+  rate: number;
+  active: boolean;
+  description: string;
+}
+
+export interface PayoutLine {
+  kind: "base" | "deduction" | "commission";
+  label: string;
+  amount: number;
+  detail: Record<string, unknown> | null;
+}
+
+export interface Payout {
+  id: number;
+  staff_id: number;
+  staff_name: string;
+  period_start: string;
+  /** The day after the period's last day */
+  period_end: string;
+  status: "building" | "due" | "recorded";
+  calculated_amount: number;
+  lines: PayoutLine[];
+  paid_amount: number | null;
+  paid_date: string | null;
+  payment_method: string | null;
+  note: string | null;
+  approved_by: string | null;
+  approved_at: string | null;
+  transaction_id: number | null;
+}
+
+export interface StaffPay {
+  profile: PayProfile | null;
+  rules: CommissionRule[];
+  payouts: Payout[];
+}
+
+export async function payrollStaffGet(staffId: number): Promise<StaffPay> {
+  return await invoke<StaffPay>("api_payroll_staff_get", { staffId });
+}
+
+export async function payrollProfileSave(profile: PayProfile): Promise<PayProfile> {
+  return await invoke<PayProfile>("api_payroll_profile_save", { profile });
+}
+
+export async function payrollRuleSave(rule: CommissionRule): Promise<number> {
+  return await invoke<number>("api_payroll_rule_save", { rule });
+}
+
+export async function payrollRuleDelete(id: number): Promise<void> {
+  return await invoke<void>("api_payroll_rule_delete", { id });
+}
+
+export async function payrollServiceShares(kind: CommissionTarget, targetId: number): Promise<CommissionRule[]> {
+  return await invoke<CommissionRule[]>("api_payroll_service_shares", { kind, targetId });
+}
+
+export async function payrollPayouts(): Promise<Payout[]> {
+  return await invoke<Payout[]>("api_payroll_payouts");
+}
+
+/** Collects payouts approved on the website; returns how many were recorded. */
+export async function payrollPullApprovals(): Promise<number> {
+  return await invoke<number>("api_payroll_pull_approvals");
 }

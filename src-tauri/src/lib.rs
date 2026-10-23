@@ -452,6 +452,7 @@ pub fn run() {
         crate::api::people::api_staff_active_people,
         crate::api::people::api_member_trainer_get,
         crate::api::people::api_member_trainer_set,
+        crate::api::people::api_member_trainer_lock,
         crate::api::people::api_catalog_usage,
         crate::api::freeze::api_freeze_check,
         crate::api::analytics::api_analytics_dashboard,

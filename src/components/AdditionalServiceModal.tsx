@@ -9,6 +9,7 @@ import {
   type ServiceDto,
   type AdditionalServiceCategory,
 } from "../api/tauri";
+import RevenueShareEditor from "./RevenueShareEditor";
 import ColorPicker from "./ColorPicker";
 
 interface Props {
@@ -500,6 +501,8 @@ export default function AdditionalServiceModal({ open, onClose, service, onSaved
               style={{ width: "100%", resize: "vertical" }}
             />
           </div>
+
+          {service && <RevenueShareEditor kind="addon" targetId={service.id} />}
 
           {/* Associated Memberships Restriction */}
           <div style={{ borderTop: "1px solid var(--c-27272e)", paddingTop: 14 }}>
