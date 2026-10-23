@@ -399,7 +399,6 @@ pub fn run() {
         crate::api::sms::api_sms_send_single,
         crate::api::sms::api_sms_send_bulk,
         crate::api::sms::api_sms_send_personalized,
-        crate::api::sms::api_sms_balance,
         crate::api::sms::api_sms_history,
         crate::api::sms::api_sms_renewal_candidates,
         crate::api::sms::api_sms_send_renewal_to_members,

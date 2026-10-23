@@ -40,6 +40,7 @@ import {
   useDeviceBiometrics,
   useDeviceOnDeviceIds,
 } from "../utils/accessDevice";
+import { useSmsOptions } from "../hooks/useSmsOptions";
 
 type StatusFilter = "all" | "active" | "inactive" | "frozen" | "pending";
 
@@ -110,6 +111,7 @@ export default function MembersPage() {
     /** The member's plan, for pricing a discount on the charge. */
     serviceId: number | null;
   }>(null);
+  const smsOptions = useSmsOptions();
   const [showReactivate, setShowReactivate] = useState<null | {
     memberId: number;
     serviceId: number | null;
@@ -859,7 +861,7 @@ export default function MembersPage() {
                                       date: mode === "gc" ? new Date().toISOString().slice(0, 10) : formatDateForInput(new Date(), calendar),
                                       services: solo,
                                       paymentMethodId: "",
-                                      sendThankYouSms: false,
+                                      sendThankYouSms: smsOptions.thankYou,
                                       includesTrainer: false,
                                       trainerAddOnAmount,
                                     });
@@ -1142,7 +1144,7 @@ export default function MembersPage() {
                 discount_code: chargeDiscount?.discount_code ?? null,
                 discount_amount: chargeDiscount?.discount_amount ?? null,
               });
-              if (showReactivate.sendThankYouSms) {
+              if (smsOptions.thankYou && showReactivate.sendThankYouSms) {
                 try {
                   await smsSendRenewalThankYou(showReactivate.memberId);
                 } catch {}
@@ -1270,6 +1272,7 @@ export default function MembersPage() {
           </div>
           )}
 
+          {smsOptions.thankYou && (
           <div style={{ marginTop: 12, display: "flex", alignItems: "center", gap: 8 }}>
             <input
               id="send-thank-you-sms-reactivate"
@@ -1282,6 +1285,7 @@ export default function MembersPage() {
               Send thank-you SMS confirmation
             </label>
           </div>
+          )}
 
           {reactivateError && <div style={{ color: "var(--c-f87171)", fontSize: 13, marginTop: 6 }}>{reactivateError}</div>}
         </ActionModal>

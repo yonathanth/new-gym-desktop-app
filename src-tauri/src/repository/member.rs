@@ -767,13 +767,15 @@ pub struct MemberRenewalRecord {
     pub service_name: Option<String>,
 }
 
-/// Lists all members with subscription end date (active and inactive) for renewal SMS.
-/// Includes 0-days-remaining and inactive so users can send reminders or win-back SMS.
+/// Members a renewal reminder can go to: active, not frozen, with a phone number.
+/// Lapsed members are reached by the inactive-member messages instead.
 pub async fn list_active_members_for_renewal(pool: &SqlitePool) -> Result<Vec<MemberRenewalRecord>, sqlx::Error> {
     sqlx::query_as::<_, MemberRenewalRecord>(
         "SELECT m.id, m.full_name, m.phone_number, m.subscription_end_date, s.name as service_name
          FROM member m
          LEFT JOIN service s ON m.service_id = s.id
+         WHERE m.status = 'active' AND COALESCE(m.frozen, 0) = 0
+           AND TRIM(COALESCE(m.phone_number, '')) <> ''
          ORDER BY m.subscription_end_date ASC",
     )
     .fetch_all(pool)

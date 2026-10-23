@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   smsOutreachCandidates,
   smsOutreachConfigGet,
-  smsOutreachConfigUpdate,
   smsOutreachSend,
   type OutreachCandidate,
   type OutreachConfig,
@@ -68,7 +67,11 @@ function errorText(e: unknown, fallback: string): string {
   return err?.message ?? (typeof err?.data === "string" ? err.data : null) ?? (String(e) || fallback);
 }
 
-/** SMS to members who stopped coming (absent) or whose membership lapsed (inactive). */
+/**
+ * Sends by hand to members who stopped coming (absent) or whose membership lapsed
+ * (inactive). The automatic sending and the saved messages are in Settings → SMS;
+ * changes made here apply to this send only.
+ */
 export default function SmsOutreachTab({ onSent }: { onSent?: () => void }) {
   const [kind, setKind] = useState<OutreachKind>("absent");
   const [config, setConfig] = useState<OutreachConfig | null>(null);
@@ -76,7 +79,6 @@ export default function SmsOutreachTab({ onSent }: { onSent?: () => void }) {
   const [customMin, setCustomMin] = useState("3");
   const [customMax, setCustomMax] = useState("90");
   const [audience, setAudience] = useState<"preset" | "custom">("preset");
-  const [saving, setSaving] = useState(false);
   const [list, setList] = useState<OutreachCandidate[]>([]);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [search, setSearch] = useState("");
@@ -150,31 +152,6 @@ export default function SmsOutreachTab({ onSent }: { onSent?: () => void }) {
 
   const update = (patch: Partial<OutreachConfig>) => setConfig({ ...config, ...patch });
 
-  const save = async () => {
-    setSaving(true);
-    setMessage(null);
-    try {
-      if (rangeError) throw new Error("The range ends before it starts");
-      const next = { ...config, absenceDays: days, inactiveMinDays: minDays, inactiveMaxDays: maxDays };
-      await smsOutreachConfigUpdate({
-        absenceEnabled: next.absenceEnabled,
-        absenceDays: next.absenceDays,
-        absenceTemplate: next.absenceTemplate,
-        inactiveEnabled: next.inactiveEnabled,
-        inactiveFrequency: next.inactiveFrequency,
-        inactiveMinDays: next.inactiveMinDays,
-        inactiveMaxDays: next.inactiveMaxDays,
-        inactiveTemplate: next.inactiveTemplate,
-      });
-      setConfig(next);
-      setMessage({ ok: true, text: "Saved." });
-    } catch (e) {
-      setMessage({ ok: false, text: errorText(e, "Failed to save") });
-    } finally {
-      setSaving(false);
-    }
-  };
-
   const send = async () => {
     const ids = list.filter((c) => selected.has(c.id)).map((c) => c.id);
     if (ids.length === 0) return;
@@ -184,7 +161,10 @@ export default function SmsOutreachTab({ onSent }: { onSent?: () => void }) {
     try {
       const template = kind === "absent" ? config.absenceTemplate : config.inactiveTemplate;
       const r = await smsOutreachSend(kind, ids, kind === "absent" ? { days, template } : { minDays, maxDays, template });
-      setMessage({ ok: r.failed === 0, text: `Sent ${r.success}, failed ${r.failed}.` });
+      setMessage({
+        ok: r.failed === 0,
+        text: r.failed === 0 ? `Sent ${r.success}.` : `Sent ${r.success}, failed ${r.failed}. See History for each reason.`,
+      });
       onSent?.();
     } catch (e) {
       setMessage({ ok: false, text: errorText(e, "Sending failed") });
@@ -195,7 +175,6 @@ export default function SmsOutreachTab({ onSent }: { onSent?: () => void }) {
 
   const template = kind === "absent" ? config.absenceTemplate ?? "" : config.inactiveTemplate ?? "";
   const fallback = kind === "absent" ? DEFAULT_ABSENCE : DEFAULT_INACTIVE;
-  const lastRun = kind === "absent" ? config.absenceLastRun : config.inactiveLastRun;
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16, width: "100%" }}>
@@ -208,15 +187,13 @@ export default function SmsOutreachTab({ onSent }: { onSent?: () => void }) {
         </button>
       </div>
 
-      {/* Settings */}
+      {/* Who to text */}
       <div style={card}>
         <h4 style={{ margin: 0, fontSize: 16, fontWeight: 600, color: "var(--c-ffffff)" }}>
           {kind === "absent" ? "Members who stopped coming" : "Members whose membership ended"}
         </h4>
         <p style={{ margin: "4px 0 18px", fontSize: 13, color: "var(--c-94a3b8)" }}>
-          {kind === "absent"
-            ? "Active members are texted when it has been exactly one of these numbers of days since their last visit."
-            : "Members whose membership has lapsed are texted on a regular schedule."}
+          Pick who to text now. Automatic sending to these members is switched on and off in Settings → SMS.
         </p>
 
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: 18 }}>
@@ -277,35 +254,9 @@ export default function SmsOutreachTab({ onSent }: { onSent?: () => void }) {
                   </>
                 )}
               </div>
-              <div>
-                <span style={label}>How often</span>
-                <div style={{ display: "flex", gap: 6 }}>
-                  {(["weekly", "monthly"] as const).map((f) => (
-                    <button key={f} style={pill(config.inactiveFrequency === f)} onClick={() => update({ inactiveFrequency: f })}>
-                      {f === "weekly" ? "Once a week" : "Once a month"}
-                    </button>
-                  ))}
-                </div>
-              </div>
             </>
           )}
 
-          <div>
-            <span style={label}>Automatic sending</span>
-            <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "var(--c-ffffff)", cursor: "pointer" }}>
-              <input
-                type="checkbox"
-                checked={kind === "absent" ? config.absenceEnabled : config.inactiveEnabled}
-                onChange={(e) => update(kind === "absent" ? { absenceEnabled: e.target.checked } : { inactiveEnabled: e.target.checked })}
-                style={{ accentColor: "var(--c-ffffff)" }}
-              />
-              {kind === "absent" ? "Send every day from 9:00" : `Send ${config.inactiveFrequency === "weekly" ? "weekly" : "monthly"} from 9:00`}
-            </label>
-            <p style={hint}>
-              Runs while the app is open, also if it is opened later in the day.
-              {lastRun ? ` Last automatic run: ${lastRun}.` : ""}
-            </p>
-          </div>
         </div>
 
         <div style={{ marginTop: 18 }}>
@@ -319,15 +270,12 @@ export default function SmsOutreachTab({ onSent }: { onSent?: () => void }) {
             style={{ ...inputStyle, width: "100%", resize: "vertical", fontFamily: "inherit" }}
           />
           <p style={hint}>
-            Placeholders: {"{name}"}, {"{days}"}, {"{service}"}, {"{gym}"}. Leave empty for the default.
+            Placeholders: {"{name}"}, {"{days}"}, {"{service}"}, {"{gym}"}. Starts as the message saved in Settings; edits here apply to this send only.
           </p>
           <p style={{ ...hint, color: "var(--c-cbd5e1)" }}>Preview: {preview(template, fallback, list[0])}</p>
         </div>
 
         <div style={{ marginTop: 16, display: "flex", alignItems: "center", gap: 12 }}>
-          <button className="button" onClick={save} disabled={saving} style={{ padding: "9px 20px", fontSize: 13 }}>
-            {saving ? "Saving…" : "Save settings"}
-          </button>
           {message && (
             <span style={{ fontSize: 13, color: message.ok ? "var(--c-4ade80)" : "var(--c-fca5a5)" }}>{message.text}</span>
           )}

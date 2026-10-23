@@ -2258,47 +2258,54 @@ export async function syncStatus(): Promise<SyncStatus> {
   return await invoke<SyncStatus>("api_sync_status");
 }
 
-// SMS
+// SMS (through SMS Ethiopia)
 export interface SmsConfigDto {
   reminder_days: number[];
-  sender_name: string | null;
-  identifier_id: string | null;
+  /** Automatic renewal reminders */
   auto_send_enabled: boolean;
   has_token: boolean;
   renewal_template: string | null;
   registration_template: string | null;
   renewal_thank_you_template: string | null;
   measurement_progress_template: string | null;
+  /** Welcome SMS box starts ticked when registering a member; hidden when off */
+  welcome_enabled: boolean;
+  /** Thank-you SMS box starts ticked on renewals and payments; hidden when off */
+  thank_you_enabled: boolean;
+  /** Progress SMS box starts ticked when saving a measurement; hidden when off */
+  progress_enabled: boolean;
+  renewal_last_run: string | null;
 }
 
 export async function smsConfigGet(): Promise<SmsConfigDto> {
   return await invoke<SmsConfigDto>("api_sms_config_get");
 }
 
-export async function smsConfigUpdate(
-  options: {
-    token?: string;
-    sender_name?: string;
-    identifier_id?: string;
-    auto_send_enabled: boolean;
-    reminder_days: number[];
-    renewal_template?: string | null;
-    registration_template?: string | null;
-    renewal_thank_you_template?: string | null;
-    measurement_progress_template?: string | null;
-  }
-): Promise<void> {
+export async function smsConfigUpdate(options: {
+  /** Only sent when changing the API key */
+  token?: string;
+  auto_send_enabled: boolean;
+  reminder_days: number[];
+  renewal_template?: string | null;
+  registration_template?: string | null;
+  renewal_thank_you_template?: string | null;
+  measurement_progress_template?: string | null;
+  welcome_enabled: boolean;
+  thank_you_enabled: boolean;
+  progress_enabled: boolean;
+}): Promise<void> {
   return await invoke<void>("api_sms_config_update", {
     payload: {
       token: options.token,
-      senderName: options.sender_name,
-      identifierId: options.identifier_id,
       autoSendEnabled: options.auto_send_enabled,
       reminderDays: options.reminder_days,
       renewalTemplate: options.renewal_template ?? undefined,
       registrationTemplate: options.registration_template ?? undefined,
       renewalThankYouTemplate: options.renewal_thank_you_template ?? undefined,
       measurementProgressTemplate: options.measurement_progress_template ?? undefined,
+      welcomeEnabled: options.welcome_enabled,
+      thankYouEnabled: options.thank_you_enabled,
+      progressEnabled: options.progress_enabled,
     },
   });
 }
@@ -2311,33 +2318,21 @@ export async function smsSendSingle(
   return await invoke("api_sms_send_single", { phone, message, member_id: memberId });
 }
 
-export async function smsSendBulk(
-  phones: string[],
-  message: string,
-  campaign?: string
-): Promise<{ campaignId: string | null; count: number }> {
-  const [campaignId, count] = await invoke<[string | null, number]>("api_sms_send_bulk", {
-    phones,
-    message,
-    campaign,
-  });
-  return { campaignId, count };
+/** How a batch went; failed messages and their reasons are in the history. */
+export interface SmsBatchResult {
+  sent: number;
+  failed: number;
+  first_error: string | null;
+}
+
+export async function smsSendBulk(phones: string[], message: string): Promise<SmsBatchResult> {
+  return await invoke<SmsBatchResult>("api_sms_send_bulk", { phones, message });
 }
 
 export async function smsSendPersonalized(
-  recipients: Array<{ phone: string; message: string }>,
-  campaign?: string
-): Promise<{ campaignId: string | null; count: number }> {
-  const [campaignId, count] = await invoke<[string | null, number]>("api_sms_send_personalized", {
-    recipients,
-    campaign,
-  });
-  return { campaignId, count };
-}
-
-export async function smsBalance(): Promise<{ balance: string; estimatedMessages: number }> {
-  const [balance, estimatedMessages] = await invoke<[string, number]>("api_sms_balance");
-  return { balance, estimatedMessages };
+  recipients: Array<{ phone: string; message: string; member_id?: number }>
+): Promise<SmsBatchResult> {
+  return await invoke<SmsBatchResult>("api_sms_send_personalized", { recipients });
 }
 
 export interface SmsHistoryItem {
@@ -2348,6 +2343,8 @@ export interface SmsHistoryItem {
   sent_at: string | null;
   member_id: number | null;
   created_at: string;
+  /** Why a failed message failed */
+  error_message: string | null;
 }
 
 export async function smsHistory(

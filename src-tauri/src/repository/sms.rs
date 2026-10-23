@@ -7,21 +7,27 @@ use crate::repository::settings;
 /// SMS config as stored in the single system_settings row.
 #[derive(Debug, Clone, Serialize)]
 pub struct SmsConfigRecord {
+    /// SMS Ethiopia API key (the column name predates the switch from AfroMessage).
     pub sms_afro_token: Option<String>,
-    pub sms_sender_name: Option<String>,
-    pub sms_identifier_id: Option<String>,
     pub sms_auto_send_enabled: i64,
     pub sms_reminder_days: Option<String>,
     pub sms_renewal_template: Option<String>,
     pub sms_registration_template: Option<String>,
     pub sms_renewal_thank_you_template: Option<String>,
     pub sms_measurement_progress_template: Option<String>,
+    pub sms_welcome_enabled: i64,
+    pub sms_thank_you_enabled: i64,
+    pub sms_progress_enabled: i64,
+    pub sms_renewal_last_run: Option<String>,
 }
 
 pub async fn get_sms_config(pool: &SqlitePool) -> Result<SmsConfigRecord, sqlx::Error> {
     let settings_row = settings::get_or_init(pool).await?;
     let row = sqlx::query(
-        "SELECT sms_afro_token, sms_sender_name, sms_identifier_id, sms_auto_send_enabled, sms_reminder_days, sms_renewal_template, sms_registration_template, sms_renewal_thank_you_template, sms_measurement_progress_template FROM system_settings WHERE id = ?",
+        "SELECT sms_afro_token, sms_auto_send_enabled, sms_reminder_days, sms_renewal_template,
+                sms_registration_template, sms_renewal_thank_you_template, sms_measurement_progress_template,
+                sms_welcome_enabled, sms_thank_you_enabled, sms_progress_enabled, sms_renewal_last_run
+           FROM system_settings WHERE id = ?",
     )
     .bind(settings_row.id)
     .fetch_one(pool)
@@ -29,8 +35,6 @@ pub async fn get_sms_config(pool: &SqlitePool) -> Result<SmsConfigRecord, sqlx::
 
     Ok(SmsConfigRecord {
         sms_afro_token: row.get("sms_afro_token"),
-        sms_sender_name: row.get("sms_sender_name"),
-        sms_identifier_id: row.get("sms_identifier_id"),
         sms_auto_send_enabled: row
             .get::<Option<i64>, _>("sms_auto_send_enabled")
             .unwrap_or(0),
@@ -39,39 +43,60 @@ pub async fn get_sms_config(pool: &SqlitePool) -> Result<SmsConfigRecord, sqlx::
         sms_registration_template: row.get("sms_registration_template"),
         sms_renewal_thank_you_template: row.get("sms_renewal_thank_you_template"),
         sms_measurement_progress_template: row.get("sms_measurement_progress_template"),
+        sms_welcome_enabled: row.get("sms_welcome_enabled"),
+        sms_thank_you_enabled: row.get("sms_thank_you_enabled"),
+        sms_progress_enabled: row.get("sms_progress_enabled"),
+        sms_renewal_last_run: row.get("sms_renewal_last_run"),
     })
 }
 
+/// The on/off switch and template of each kind of message, as saved from Settings.
+pub struct SmsConfigUpdate<'a> {
+    pub auto_send_enabled: bool,
+    pub reminder_days: Option<&'a str>,
+    pub renewal_template: Option<&'a str>,
+    pub registration_template: Option<&'a str>,
+    pub renewal_thank_you_template: Option<&'a str>,
+    pub measurement_progress_template: Option<&'a str>,
+    pub welcome_enabled: bool,
+    pub thank_you_enabled: bool,
+    pub progress_enabled: bool,
+}
+
 /// Update non-token SMS config (token updated separately so we don't clear it when omitted).
-pub async fn update_sms_config(
-    pool: &SqlitePool,
-    sms_sender_name: Option<&str>,
-    sms_identifier_id: Option<&str>,
-    sms_auto_send_enabled: bool,
-    sms_reminder_days: Option<&str>,
-    sms_renewal_template: Option<&str>,
-    sms_registration_template: Option<&str>,
-    sms_renewal_thank_you_template: Option<&str>,
-    sms_measurement_progress_template: Option<&str>,
-) -> Result<(), sqlx::Error> {
+pub async fn update_sms_config(pool: &SqlitePool, c: &SmsConfigUpdate<'_>) -> Result<(), sqlx::Error> {
     let settings_row = settings::get_or_init(pool).await?;
     let result = sqlx::query(
-        "UPDATE system_settings SET sms_sender_name = ?, sms_identifier_id = ?, sms_auto_send_enabled = ?, sms_reminder_days = ?, sms_renewal_template = ?, sms_registration_template = ?, sms_renewal_thank_you_template = ?, sms_measurement_progress_template = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+        "UPDATE system_settings SET sms_auto_send_enabled = ?, sms_reminder_days = ?, sms_renewal_template = ?,
+                sms_registration_template = ?, sms_renewal_thank_you_template = ?, sms_measurement_progress_template = ?,
+                sms_welcome_enabled = ?, sms_thank_you_enabled = ?, sms_progress_enabled = ?,
+                updated_at = CURRENT_TIMESTAMP
+          WHERE id = ?",
     )
-    .bind(sms_sender_name)
-    .bind(sms_identifier_id)
-    .bind(if sms_auto_send_enabled { 1i64 } else { 0 })
-    .bind(sms_reminder_days)
-    .bind(sms_renewal_template)
-    .bind(sms_registration_template)
-    .bind(sms_renewal_thank_you_template)
-    .bind(sms_measurement_progress_template)
+    .bind(c.auto_send_enabled as i64)
+    .bind(c.reminder_days)
+    .bind(c.renewal_template)
+    .bind(c.registration_template)
+    .bind(c.renewal_thank_you_template)
+    .bind(c.measurement_progress_template)
+    .bind(c.welcome_enabled as i64)
+    .bind(c.thank_you_enabled as i64)
+    .bind(c.progress_enabled as i64)
     .bind(settings_row.id)
     .execute(pool)
     .await?;
     if result.rows_affected() == 0 {
         return Err(sqlx::Error::RowNotFound);
     }
+    Ok(())
+}
+
+/// Records the local date of the last automatic renewal-reminder run.
+pub async fn set_renewal_last_run(pool: &SqlitePool, date: &str) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE system_settings SET sms_renewal_last_run = ? WHERE id = (SELECT id FROM system_settings LIMIT 1)")
+        .bind(date)
+        .execute(pool)
+        .await?;
     Ok(())
 }
 
@@ -191,4 +216,35 @@ pub async fn count_sms_messages(
             .await?
     };
     Ok(count.0)
+}
+
+/// Messages the provider accepted recently whose delivery is not settled yet:
+/// (row id, provider message id).
+pub async fn list_unsettled_messages(pool: &SqlitePool, limit: i64) -> Result<Vec<(i64, String)>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT id, message_id FROM sms_message
+          WHERE message_id IS NOT NULL AND message_id <> '' AND status IN ('queued', 'sent')
+            AND created_at >= datetime('now', '-3 days')
+          ORDER BY created_at DESC LIMIT ?",
+    )
+    .bind(limit)
+    .fetch_all(pool)
+    .await
+}
+
+/// Stores a delivery status reported by the provider.
+pub async fn update_sms_status(pool: &SqlitePool, id: i64, status: &str) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE sms_message SET status = ?,
+                delivered_at = CASE WHEN ? = 'delivered' THEN COALESCE(delivered_at, ?) ELSE delivered_at END
+          WHERE id = ? AND status <> ?",
+    )
+    .bind(status)
+    .bind(status)
+    .bind(Utc::now().to_rfc3339())
+    .bind(id)
+    .bind(status)
+    .execute(pool)
+    .await?;
+    Ok(())
 }

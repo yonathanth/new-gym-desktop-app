@@ -4,6 +4,7 @@ import type {
   CreateHealthMetricInput,
 } from "../api/tauri";
 import { healthMetricCreate, healthMetricGetHistory, smsSendMeasurementProgress } from "../api/tauri";
+import { useSmsOptions } from "../hooks/useSmsOptions";
 
 export default function HealthMetricModal({
   open,
@@ -21,7 +22,12 @@ export default function HealthMetricModal({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [hasPriorHistory, setHasPriorHistory] = useState(false);
+  const smsOptions = useSmsOptions(open);
   const [sendProgressSms, setSendProgressSms] = useState(false);
+  // Settings → SMS decides whether the box shows; when it does, it starts ticked.
+  useEffect(() => {
+    if (open) setSendProgressSms(smsOptions.progress);
+  }, [open, smsOptions.progress]);
 
   // Core metrics
   const [weight, setWeight] = useState<string>("");
@@ -46,7 +52,6 @@ export default function HealthMetricModal({
 
   useEffect(() => {
     if (!open) return;
-    setSendProgressSms(false);
     if (!initial) {
       healthMetricGetHistory({ member_id: memberId, limit: 1, offset: 0 })
         .then((h) => setHasPriorHistory(h.length > 0))
@@ -128,7 +133,7 @@ export default function HealthMetricModal({
       };
 
       await healthMetricCreate(input);
-      if (!initial && hasPriorHistory && sendProgressSms) {
+      if (!initial && hasPriorHistory && smsOptions.progress && sendProgressSms) {
         try {
           await smsSendMeasurementProgress(memberId);
         } catch (e: unknown) {
@@ -355,7 +360,7 @@ export default function HealthMetricModal({
           </div>
         </div>
 
-        {!initial && hasPriorHistory && (
+        {!initial && hasPriorHistory && smsOptions.progress && (
           <div style={{ marginTop: 12, display: "flex", alignItems: "center", gap: 8 }}>
             <input
               id="send-progress-sms"
@@ -365,7 +370,7 @@ export default function HealthMetricModal({
               style={{ cursor: "pointer" }}
             />
             <label htmlFor="send-progress-sms" className="label" style={{ margin: 0, cursor: "pointer" }}>
-              Send progress SMS (changes vs previous measurement: weight, BMI, body fat, muscle mass)
+              Send progress SMS (what changed since the previous measurement)
             </label>
           </div>
         )}

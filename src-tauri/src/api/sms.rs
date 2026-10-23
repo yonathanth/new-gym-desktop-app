@@ -4,10 +4,10 @@ use crate::service::ServiceContext;
 use crate::service::audit;
 use crate::service::sms_outreach;
 use crate::service::sms::{
-    sms_balance, sms_config_get, sms_config_update, sms_history, sms_renewal_candidates,
-    sms_send_bulk, sms_send_personalized, sms_send_renewal_to_members, sms_send_single,
-    sms_send_registration_welcome, sms_send_renewal_thank_you, sms_send_measurement_progress,
-    PersonalizedRecipient, RenewalCandidateDto, SmsConfigDto, SmsError, SmsHistoryItem,
+    sms_config_get, sms_config_update, sms_history, sms_renewal_candidates, sms_send_batch,
+    sms_send_bulk, sms_send_renewal_to_members, sms_send_single, sms_send_registration_welcome,
+    sms_send_renewal_thank_you, sms_send_measurement_progress, BatchResult, PersonalizedRecipient,
+    RenewalCandidateDto, SmsConfigDto, SmsConfigInput, SmsError, SmsHistoryItem,
 };
 use crate::repository::sms::SmsMessageRecord;
 use crate::api::error::ApiError;
@@ -31,14 +31,15 @@ pub async fn api_sms_config_get(svc: State<'_, ServiceContext>) -> Result<SmsCon
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SmsConfigUpdatePayload {
     token: Option<String>,
-    sender_name: Option<String>,
-    identifier_id: Option<String>,
     auto_send_enabled: bool,
     reminder_days: Vec<i64>,
     renewal_template: Option<String>,
     registration_template: Option<String>,
     renewal_thank_you_template: Option<String>,
     measurement_progress_template: Option<String>,
+    welcome_enabled: bool,
+    thank_you_enabled: bool,
+    progress_enabled: bool,
 }
 
 #[tauri::command]
@@ -46,42 +47,50 @@ pub async fn api_sms_config_update(
     svc: State<'_, ServiceContext>,
     payload: SmsConfigUpdatePayload,
 ) -> Result<(), ApiError> {
-    let SmsConfigUpdatePayload {
-        token,
-        sender_name,
-        identifier_id,
-        auto_send_enabled,
-        reminder_days,
-        renewal_template,
-        registration_template,
-        renewal_thank_you_template,
-        measurement_progress_template,
-    } = payload;
-    log::debug!(
-        "[SMS] config update: sender_name={:?}, identifier_id={:?}, auto_send_enabled={}, reminder_days={:?}, has_token={}",
-        sender_name.as_deref(),
-        identifier_id.as_deref(),
-        auto_send_enabled,
-        reminder_days,
-        token.as_ref().map(|t| !t.is_empty()).unwrap_or(false)
+    let p = payload;
+    let on_off = |b: bool| if b { "on" } else { "off" };
+    let summary = format!(
+        "SMS settings: renewal reminders {} (days {:?}), welcome {}, thank-you {}, progress {}{}",
+        on_off(p.auto_send_enabled),
+        p.reminder_days,
+        on_off(p.welcome_enabled),
+        on_off(p.thank_you_enabled),
+        on_off(p.progress_enabled),
+        if p.token.as_deref().map_or(false, |t| !t.trim().is_empty()) { ", API key changed" } else { "" },
     );
     sms_config_update(
         &svc.repo,
-        token,
-        sender_name,
-        identifier_id,
-        auto_send_enabled,
-        reminder_days,
-        renewal_template,
-        registration_template,
-        renewal_thank_you_template,
-        measurement_progress_template,
+        SmsConfigInput {
+            token: p.token,
+            auto_send_enabled: p.auto_send_enabled,
+            reminder_days: p.reminder_days,
+            renewal_template: p.renewal_template,
+            registration_template: p.registration_template,
+            renewal_thank_you_template: p.renewal_thank_you_template,
+            measurement_progress_template: p.measurement_progress_template,
+            welcome_enabled: p.welcome_enabled,
+            thank_you_enabled: p.thank_you_enabled,
+            progress_enabled: p.progress_enabled,
+        },
     )
     .await
     .map_err(|e| {
         log::error!("[SMS] config update failed: {:?}", e);
         ApiError::from(e)
-    })
+    })?;
+    audit::record(
+        &svc,
+        audit::Entry {
+            area: audit::AREA_SMS,
+            action: "update",
+            entity_type: Some("system_settings"),
+            entity_id: None,
+            summary,
+            detail: None,
+        },
+    )
+    .await;
+    Ok(())
 }
 
 #[tauri::command]
@@ -113,27 +122,36 @@ pub async fn api_sms_send_bulk(
     svc: State<'_, ServiceContext>,
     phones: Vec<String>,
     message: String,
-    campaign: Option<String>,
-) -> Result<(Option<String>, usize), ApiError> {
-    sms_send_bulk(&svc.repo, phones, message, campaign)
-        .await
-        .map_err(ApiError::from)
+) -> Result<BatchResult, ApiError> {
+    let result = sms_send_bulk(&svc.repo, phones, message).await.map_err(ApiError::from)?;
+    audit_batch(&svc, &result).await;
+    Ok(result)
 }
 
+/// Each recipient gets their own message (e.g. with their name filled in).
 #[tauri::command]
 pub async fn api_sms_send_personalized(
     svc: State<'_, ServiceContext>,
     recipients: Vec<PersonalizedRecipient>,
-    campaign: Option<String>,
-) -> Result<(Option<String>, usize), ApiError> {
-    sms_send_personalized(&svc.repo, recipients, campaign)
-        .await
-        .map_err(ApiError::from)
+) -> Result<BatchResult, ApiError> {
+    let result = sms_send_batch(&svc.repo, recipients).await.map_err(ApiError::from)?;
+    audit_batch(&svc, &result).await;
+    Ok(result)
 }
 
-#[tauri::command]
-pub async fn api_sms_balance(svc: State<'_, ServiceContext>) -> Result<(String, u64), ApiError> {
-    sms_balance(&svc.repo).await.map_err(ApiError::from)
+async fn audit_batch(svc: &ServiceContext, r: &BatchResult) {
+    audit::record(
+        svc,
+        audit::Entry {
+            area: audit::AREA_SMS,
+            action: "send",
+            entity_type: None,
+            entity_id: None,
+            summary: format!("Sent SMS to {} recipient(s) ({} failed)", r.sent, r.failed),
+            detail: None,
+        },
+    )
+    .await;
 }
 
 #[tauri::command]

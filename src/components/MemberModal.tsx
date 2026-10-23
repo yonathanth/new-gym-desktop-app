@@ -42,6 +42,7 @@ import AccessMethodsManager from "./AccessMethodsManager";
 import { useActiveAccessDevice } from "../utils/accessDevice";
 import type { CalculateDiscountResult } from "../api/tauri";
 import { useAuth } from "../AuthContext";
+import { useSmsOptions } from "../hooks/useSmsOptions";
 
 function toRfc3339Utc(dateInput: string | null): string | null {
   if (!dateInput) return null;
@@ -250,7 +251,12 @@ export default function MemberModal({
   const showHealthMetricsSection = !initial && fieldsConfig.healthMetrics;
   const showTrainerOption = fieldsConfig.trainer;
   const showRegistrationFeeOption = fieldsConfig.registrationFee;
-  const showWelcomeSmsOption = !initial && fieldsConfig.welcomeSms;
+  const smsOptions = useSmsOptions(open);
+  // Settings → SMS decides whether the box shows; when it does, it starts ticked.
+  const showWelcomeSmsOption = !initial && smsOptions.welcome;
+  useEffect(() => {
+    if (open) setSendWelcomeSms(smsOptions.welcome);
+  }, [open, smsOptions.welcome]);
 
   useEffect(() => {
     if (!open) return;
@@ -322,7 +328,6 @@ export default function MemberModal({
       setObjective(potentialCustomer.objective || "");
       setFingerprintTemplate(null);
       setClearFingerprintRequested(false);
-      setSendWelcomeSms(false);
       setShowHealthMetrics(false);
       setWeight("");
       setBmi("");
@@ -843,7 +848,7 @@ export default function MemberModal({
           objective: objective || null,
         });
         // Send welcome SMS if checkbox checked
-        if (sendWelcomeSms) {
+        if (showWelcomeSmsOption && sendWelcomeSms) {
           try {
             await smsSendRegistrationWelcome(created.id);
           } catch (e: unknown) {
@@ -1090,7 +1095,7 @@ export default function MemberModal({
       const created = await memberCreate(payload);
 
       // Send welcome SMS if checkbox checked
-      if (sendWelcomeSms) {
+      if (showWelcomeSmsOption && sendWelcomeSms) {
         try {
           await smsSendRegistrationWelcome(created.id);
         } catch (e: unknown) {
