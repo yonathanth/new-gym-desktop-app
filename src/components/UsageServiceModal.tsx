@@ -5,7 +5,6 @@ import {
   type UsageServiceDto,
   type UsageServiceCategory,
 } from "../api/tauri";
-import RevenueShareEditor from "./RevenueShareEditor";
 import ColorPicker from "./ColorPicker";
 
 interface Props {
@@ -263,8 +262,6 @@ export default function UsageServiceModal({
           </div>
 
           <ColorPicker value={color} onChange={setColor} />
-
-          {initial && <RevenueShareEditor kind="drop_in" targetId={initial.id} />}
 
           {/* Status (when editing) */}
           {initial && (

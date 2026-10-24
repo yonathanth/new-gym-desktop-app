@@ -1,17 +1,15 @@
 import { useState } from "react";
-import type { Payout } from "../api/tauri";
-import { Badge, UI } from "./ui/PageKit";
-import { money, PAYOUT_STATUS, periodDays } from "../utils/payroll";
+import type { PaidPayout } from "../api/tauri";
+import { UI } from "./ui/PageKit";
+import { money } from "../utils/payroll";
 
 /**
- * One pay period: its status and total, opening to the lines it is made of and, once
- * approved on the website, what was actually paid.
+ * One payout paid on the website: who, which period and what was paid, opening to the
+ * lines it was calculated from and how it was paid.
  */
-export default function PayoutRow({ payout, showName }: { payout: Payout; showName?: boolean }) {
+export default function PayoutRow({ payout, showName }: { payout: PaidPayout; showName?: boolean }) {
   const [open, setOpen] = useState(false);
-  const { first, last } = periodDays(payout);
-  const status = PAYOUT_STATUS[payout.status];
-  const paidDiffers = payout.paid_amount != null && Math.abs(payout.paid_amount - payout.calculated_amount) > 0.005;
+  const paidDiffers = Math.abs(payout.paid_amount - payout.calculated_amount) > 0.005;
 
   return (
     <div style={{ borderTop: `1px solid ${UI.rowBorder}` }}>
@@ -34,13 +32,13 @@ export default function PayoutRow({ payout, showName }: { payout: Payout; showNa
         <div style={{ flex: 1, minWidth: 0 }}>
           {showName && <div style={{ fontWeight: 600, color: UI.text, fontSize: 13 }}>{payout.staff_name}</div>}
           <div style={{ fontSize: showName ? 11.5 : 13, color: showName ? UI.muted : UI.text2 }}>
-            {first} → {last}
+            {payout.period_start} → {payout.period_last}
           </div>
         </div>
-        <Badge tone={status.tone}>{status.label}</Badge>
+        <span style={{ fontSize: 11.5, color: UI.muted }}>Paid {payout.paid_date}</span>
         <div style={{ textAlign: "right", minWidth: 110 }}>
           <div style={{ fontFamily: "monospace", fontWeight: 700, color: UI.text, fontSize: 13 }}>
-            {money(payout.paid_amount ?? payout.calculated_amount)}
+            {money(payout.paid_amount)}
           </div>
           {paidDiffers && (
             <div style={{ fontSize: 10.5, color: UI.faint }}>calculated {money(payout.calculated_amount)}</div>
@@ -68,29 +66,17 @@ export default function PayoutRow({ payout, showName }: { payout: Payout; showNa
               </div>
             ))
           )}
-          {payout.status === "building" && (
-            <div style={{ fontSize: 11.5, color: UI.faint }}>A live estimate until the period ends.</div>
-          )}
-          {payout.status === "due" && (
-            <div style={{ fontSize: 11.5, color: UI.amber }}>
-              Figures are final. An admin approves it on the website's Payouts page, entering what was actually paid.
-            </div>
-          )}
-          {payout.status === "recorded" && (
-            <div style={{ fontSize: 11.5, color: UI.muted, lineHeight: 1.5 }}>
-              Paid {payout.paid_date ?? ""}
-              {payout.payment_method ? ` by ${payout.payment_method}` : ""}
-              {payout.approved_by ? ` · approved by ${payout.approved_by}` : ""}
-              {payout.note ? (
-                <>
-                  <br />
-                  Note: {payout.note}
-                </>
-              ) : null}
-              <br />
-              Booked as a “Salaries &amp; commissions” expense.
-            </div>
-          )}
+          <div style={{ fontSize: 11.5, color: UI.muted, lineHeight: 1.5 }}>
+            Paid {payout.paid_date}
+            {payout.payment_method ? ` by ${payout.payment_method}` : ""}
+            {payout.paid_by_name ? ` · recorded by ${payout.paid_by_name}` : ""}
+            {payout.note ? (
+              <>
+                <br />
+                Note: {payout.note}
+              </>
+            ) : null}
+          </div>
         </div>
       )}
     </div>

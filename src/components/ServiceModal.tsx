@@ -3,7 +3,6 @@ import FreezeRuleEditor from "./FreezeRuleEditor";
 import { freezeRuleGet, freezeRuleSet, type FreezeRule } from "../api/tauri";
 import type { CreateServiceInput, GroupPricing, ServiceDto } from "../api/tauri";
 import { serviceCreate, serviceUpdate } from "../api/tauri";
-import RevenueShareEditor from "./RevenueShareEditor";
 import ColorPicker from "./ColorPicker";
 
 const categories = [
@@ -228,12 +227,6 @@ export default function ServiceModal({
             style={{ resize: "vertical", background: "var(--c-0c0c0e)", borderColor: "var(--c-27272e)" }}
           />
         </div>
-
-        {initial && (
-          <div style={{ marginTop: 10 }}>
-            <RevenueShareEditor kind="plan" targetId={initial.id} />
-          </div>
-        )}
 
         <div className="row" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginTop: 10 }}>
           <div>

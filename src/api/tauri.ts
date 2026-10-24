@@ -4493,96 +4493,43 @@ export async function inventoryItemDelete(itemId: number): Promise<void> {
   return await invoke<void>("api_inventory_item_delete", { itemId });
 }
 
-// ---- Payroll and revenue sharing (admin only) ----
-
-export interface PayProfile {
-  staff_id: number;
-  /** none | monthly (fixed per period) | daily (per day checked in) */
-  base_type: "none" | "monthly" | "daily";
-  base_amount: number;
-  /** monthly on the start day, or every cycle_days days */
-  cycle: "monthly" | "days";
-  cycle_days: number;
-  /** YYYY-MM-DD */
-  cycle_start: string;
-  deduct_absence: boolean;
-  /** ISO weekdays, 1 = Monday */
-  work_days: number[];
-  active: boolean;
-}
-
-export type CommissionScope = "assigned_members" | "addon_trainer" | "drop_in_instructor" | "service";
-export type CommissionTarget = "plan" | "addon" | "drop_in";
-
-export interface CommissionRule {
-  id: number;
-  staff_id: number;
-  scope: CommissionScope;
-  target_kind: CommissionTarget | null;
-  target_id: number | null;
-  rate_type: "percent" | "fixed";
-  rate: number;
-  active: boolean;
-  description: string;
-}
+// ---- Payroll (admin only) ----
+// Pay is set up, calculated and paid on the website. This app collects what was paid
+// and books each payment as a "Salaries & commissions" expense.
 
 export interface PayoutLine {
-  kind: "base" | "deduction" | "commission";
+  /** base | deduction | commission */
+  kind: string;
   label: string;
   amount: number;
-  detail: Record<string, unknown> | null;
 }
 
-export interface Payout {
+export interface PaidPayout {
+  /** The website's payout id */
   id: number;
   staff_id: number;
   staff_name: string;
+  /** YYYY-MM-DD, first and last day of the pay period */
   period_start: string;
-  /** The day after the period's last day */
-  period_end: string;
-  status: "building" | "due" | "recorded";
+  period_last: string;
   calculated_amount: number;
   lines: PayoutLine[];
-  paid_amount: number | null;
-  paid_date: string | null;
+  paid_amount: number;
+  paid_date: string;
   payment_method: string | null;
   note: string | null;
-  approved_by: string | null;
-  approved_at: string | null;
+  paid_by_name: string | null;
+  paid_at: string | null;
+  /** The "Salaries & commissions" expense it is booked as */
   transaction_id: number | null;
 }
 
-export interface StaffPay {
-  profile: PayProfile | null;
-  rules: CommissionRule[];
-  payouts: Payout[];
+/** Payouts paid on the website: everyone's, or one member of staff's. */
+export async function payrollPaid(staffId?: number): Promise<PaidPayout[]> {
+  return await invoke<PaidPayout[]>("api_payroll_paid", { staffId: staffId ?? null });
 }
 
-export async function payrollStaffGet(staffId: number): Promise<StaffPay> {
-  return await invoke<StaffPay>("api_payroll_staff_get", { staffId });
-}
-
-export async function payrollProfileSave(profile: PayProfile): Promise<PayProfile> {
-  return await invoke<PayProfile>("api_payroll_profile_save", { profile });
-}
-
-export async function payrollRuleSave(rule: CommissionRule): Promise<number> {
-  return await invoke<number>("api_payroll_rule_save", { rule });
-}
-
-export async function payrollRuleDelete(id: number): Promise<void> {
-  return await invoke<void>("api_payroll_rule_delete", { id });
-}
-
-export async function payrollServiceShares(kind: CommissionTarget, targetId: number): Promise<CommissionRule[]> {
-  return await invoke<CommissionRule[]>("api_payroll_service_shares", { kind, targetId });
-}
-
-export async function payrollPayouts(): Promise<Payout[]> {
-  return await invoke<Payout[]>("api_payroll_payouts");
-}
-
-/** Collects payouts approved on the website; returns how many were recorded. */
-export async function payrollPullApprovals(): Promise<number> {
-  return await invoke<number>("api_payroll_pull_approvals");
+/** Collects payouts paid on the website now; returns how many changed. */
+export async function payrollCollectPaid(): Promise<number> {
+  return await invoke<number>("api_payroll_collect_paid");
 }

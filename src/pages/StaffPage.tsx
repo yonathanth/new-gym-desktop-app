@@ -20,8 +20,7 @@ import {
 } from "../utils/date";
 import ConfirmModal from "../components/ConfirmModal";
 import StaffModal from "../components/StaffModal";
-import StaffPayModal from "../components/StaffPayModal";
-import PayrollOverviewModal from "../components/PayrollOverviewModal";
+import PaidPayoutsModal from "../components/PaidPayoutsModal";
 import { useAuth } from "../AuthContext";
 import { ModalShell } from "../components/ui/PageKit";
 import { useActiveAccessDevice, useDeviceBiometrics } from "../utils/accessDevice";
@@ -209,7 +208,7 @@ export default function StaffPage() {
               onClick={() => setShowPayroll(true)}
               style={{ fontSize: 13, padding: "8px 16px", fontWeight: 600 }}
             >
-              Payroll
+              Paid payouts
             </button>
           )}
           <button
@@ -668,7 +667,7 @@ export default function StaffPage() {
                     onClick={() => setPayStaff(selectedStaff)}
                     style={{ width: "100%", fontSize: 13, padding: "8px 12px" }}
                   >
-                    Pay &amp; revenue shares
+                    Pay history
                   </button>
                 )}
 
@@ -684,8 +683,8 @@ export default function StaffPage() {
         </ModalShell>
       )}
 
-      {payStaff && <StaffPayModal staff={payStaff} onClose={() => setPayStaff(null)} />}
-      {showPayroll && <PayrollOverviewModal onClose={() => setShowPayroll(false)} />}
+      {payStaff && <PaidPayoutsModal staff={payStaff} onClose={() => setPayStaff(null)} />}
+      {showPayroll && <PaidPayoutsModal onClose={() => setShowPayroll(false)} />}
 
       {/* Attendance History Modal */}
       {showHistoryModal && historyStaffId !== null && (
