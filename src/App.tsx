@@ -26,6 +26,7 @@ import StaffPage from "./pages/StaffPage";
 import SmsPage from "./pages/SmsPage";
 import ServiceUsagePage from "./pages/ServiceUsagePage";
 import InventoryPage from "./pages/InventoryPage";
+import { INVENTORY_ENABLED } from "./utils/inventory";
 import SchedulesPage from "./pages/SchedulesPage";
 import SplashScreen from "./components/SplashScreen";
 import StatusPopup from "./components/StatusPopup";
@@ -257,7 +258,7 @@ function App() {
       );
       break;
     case "inventory":
-      content = <InventoryPage />;
+      content = INVENTORY_ENABLED ? <InventoryPage /> : <AttendancePage />;
       break;
     case "finance":
       content = <FinancialPage />;

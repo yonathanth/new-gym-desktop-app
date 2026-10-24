@@ -5,6 +5,7 @@ import { useAuth } from "../AuthContext";
 import { useTheme } from "../utils/theme";
 import { MoonIcon, SunIcon } from "./ThemeToggle";
 import AccessRestrictedModal from "./AccessRestrictedModal";
+import { INVENTORY_ENABLED } from "../utils/inventory";
 
 interface LayoutProps {
   children: ReactNode;
@@ -63,6 +64,7 @@ export default function Layout({
 
   // Stock handed to whoever is signed in, still to be accepted.
   useEffect(() => {
+    if (!INVENTORY_ENABLED) return;
     let mounted = true;
     const refresh = () =>
       inventoryPendingCount()
@@ -144,13 +146,15 @@ export default function Layout({
             collapsed={collapsed}
             onClick={() => onNavigate("service_usage")}
           />
-          <NavItem
-            icon={<InventoryIcon />}
-            label={stockWaiting > 0 ? `Inventory (${stockWaiting})` : "Inventory"}
-            active={currentRoute === "inventory"}
-            collapsed={collapsed}
-            onClick={() => onNavigate("inventory")}
-          />
+          {INVENTORY_ENABLED && (
+            <NavItem
+              icon={<InventoryIcon />}
+              label={stockWaiting > 0 ? `Inventory (${stockWaiting})` : "Inventory"}
+              active={currentRoute === "inventory"}
+              collapsed={collapsed}
+              onClick={() => onNavigate("inventory")}
+            />
+          )}
           <NavItem
             icon={<AttendanceScanIcon />}
             label="Attendance"
