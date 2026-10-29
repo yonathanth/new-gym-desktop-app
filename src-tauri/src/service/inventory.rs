@@ -1148,19 +1148,20 @@ async fn income_category(conn: &mut SqliteConnection) -> Result<Option<i64>> {
     .await?)
 }
 
+/// The method a sale was paid with: the one chosen, never a guessed one, as for add-ons
+/// and drop-ins (see `additional_service::PAYMENT_METHOD_REQUIRED`).
 async fn payment_method(conn: &mut SqliteConnection, chosen: Option<i64>) -> Result<Option<i64>> {
-    if let Some(id) = chosen {
-        let ok: Option<i64> = sqlx::query_scalar("SELECT id FROM payment_method WHERE id = ? AND is_active = 1")
-            .bind(id)
-            .fetch_optional(&mut *conn)
-            .await?;
-        return ok
-            .map(Some)
-            .ok_or_else(|| InventoryError::Validation("That payment method is not available".into()));
-    }
-    Ok(sqlx::query_scalar("SELECT id FROM payment_method WHERE is_active = 1 ORDER BY id LIMIT 1")
+    let Some(id) = chosen else {
+        return Err(InventoryError::Validation(
+            crate::service::additional_service::PAYMENT_METHOD_REQUIRED.into(),
+        ));
+    };
+    let ok: Option<i64> = sqlx::query_scalar("SELECT id FROM payment_method WHERE id = ? AND is_active = 1")
+        .bind(id)
         .fetch_optional(&mut *conn)
-        .await?)
+        .await?;
+    ok.map(Some)
+        .ok_or_else(|| InventoryError::Validation("That payment method is not available".into()))
 }
 
 /// A holder reports what they have left. Whatever is gone since they last reported
@@ -1524,6 +1525,14 @@ mod tests {
         });
     }
 
+    /// An active payment method from the seeded list, for sales in these tests.
+    async fn cash(pool: &SqlitePool) -> i64 {
+        sqlx::query_scalar("SELECT id FROM payment_method WHERE is_active = 1 ORDER BY id LIMIT 1")
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    }
+
     #[test]
     fn reporting_what_is_left_books_the_sale_once() {
         block_on(async {
@@ -1536,9 +1545,14 @@ mod tests {
                 .await
                 .unwrap();
             respond(&pool, &desk, a.id, true).await.unwrap();
+            let pm = Some(cash(&pool).await);
+
+            // A sale with no payment method is refused, not booked under a guessed one.
+            let unpaid = ReportInput { item_id: w.id, expected_qty_base: 8, remaining: q(1, 1), payment_method_id: None };
+            assert!(matches!(report_remaining(&pool, &desk, unpaid).await, Err(InventoryError::Validation(_))));
 
             // 8 held, 1 pack + 1 bottle left: 3 sold = 3 x 25 (no whole pack).
-            let report = ReportInput { item_id: w.id, expected_qty_base: 8, remaining: q(1, 1), payment_method_id: None };
+            let report = ReportInput { item_id: w.id, expected_qty_base: 8, remaining: q(1, 1), payment_method_id: pm };
             let c = report_remaining(&pool, &desk, report).await.unwrap();
             assert_eq!((c.sold_qty_base, c.remaining_qty_base, c.amount), (3, 5, 75.0));
             let (amount, sc): (f64, Option<i64>) =
@@ -1550,14 +1564,14 @@ mod tests {
             assert_eq!((amount, sc), (75.0, Some(c.id)));
 
             // The same form sent again is refused: the holding is no longer 8.
-            let again = ReportInput { item_id: w.id, expected_qty_base: 8, remaining: q(1, 1), payment_method_id: None };
+            let again = ReportInput { item_id: w.id, expected_qty_base: 8, remaining: q(1, 1), payment_method_id: pm };
             assert!(matches!(report_remaining(&pool, &desk, again).await, Err(InventoryError::Conflict(_))));
             // Nor can anyone report more left than they hold.
-            let more = ReportInput { item_id: w.id, expected_qty_base: 5, remaining: q(2, 0), payment_method_id: None };
+            let more = ReportInput { item_id: w.id, expected_qty_base: 5, remaining: q(2, 0), payment_method_id: pm };
             assert!(matches!(report_remaining(&pool, &desk, more).await, Err(InventoryError::Validation(_))));
 
             // Selling the remaining 5: one whole pack at 90 and one bottle at 25.
-            let rest = ReportInput { item_id: w.id, expected_qty_base: 5, remaining: q(0, 0), payment_method_id: None };
+            let rest = ReportInput { item_id: w.id, expected_qty_base: 5, remaining: q(0, 0), payment_method_id: pm };
             assert_eq!(report_remaining(&pool, &desk, rest).await.unwrap().amount, 115.0);
             let incomes: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM \"transaction\" WHERE stock_count_id IS NOT NULL")
                 .fetch_one(&pool)
@@ -1584,7 +1598,7 @@ mod tests {
                 item_id: w.id,
                 expected_qty_base: 4,
                 remaining: q(0, 0),
-                payment_method_id: None,
+                payment_method_id: Some(cash(&pool).await),
             })
             .await
             .unwrap();
