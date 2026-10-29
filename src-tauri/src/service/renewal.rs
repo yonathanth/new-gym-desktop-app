@@ -27,6 +27,9 @@ pub struct RenewAheadInput {
     pub trainer_add_on_amount: Option<f64>,
     #[serde(default)]
     pub discount_code: Option<String>,
+    /// Set only by the online payments inbox; see `status::ReactivateMemberInput`.
+    #[serde(skip)]
+    pub prepaid: Option<crate::service::status::Prepaid>,
 }
 
 /// A renewal waiting to start, with the dates it is expected to cover.
@@ -94,9 +97,12 @@ pub async fn renew_ahead(
 
     // The discount is checked before anything is written: a code that cannot be used
     // on this plan refuses the renewal with the reason.
-    let charge = discounted_charge(repo_ctx, service.price, input.discount_code.as_deref(), service.id)
-        .await
-        .map_err(StatusError::Validation)?;
+    let charge = match &input.prepaid {
+        Some(p) => p.charge(),
+        None => discounted_charge(repo_ctx, service.price, input.discount_code.as_deref(), service.id)
+            .await
+            .map_err(StatusError::Validation)?,
+    };
     let discount_id = charge.discount_id;
     let release_discount = || async {
         if let Some(id) = discount_id {
@@ -121,18 +127,19 @@ pub async fn renew_ahead(
         .ok()
         .flatten()
         .map(|c| c.id);
-    let description = match &charge.discount_code {
-        Some(code) => format!("Renewal paid ahead for {} (Discount: {})", service.name, code),
-        None => format!("Renewal paid ahead for {}", service.name),
+    let description = match (&input.prepaid, &charge.discount_code) {
+        (Some(_), _) => format!("Online renewal paid ahead for {}", service.name),
+        (None, Some(code)) => format!("Renewal paid ahead for {} (Discount: {})", service.name, code),
+        (None, None) => format!("Renewal paid ahead for {}", service.name),
     };
     let mut payments = vec![CreateTransactionInput {
         transaction_type: "income".to_string(),
         amount: charge.amount,
-        transaction_date: Utc::now(),
+        transaction_date: input.prepaid.as_ref().map_or_else(Utc::now, |p| p.paid_at),
         description,
         member_id: Some(member_id),
         service_id: Some(service.id),
-        payment_method_id: input.payment_method_id,
+        payment_method_id: input.prepaid.as_ref().map_or(input.payment_method_id, |p| p.payment_method_id),
         income_category_id: category_id,
         payment_status: Some("paid".to_string()),
         subscription_period_start: Some(expected_start),
@@ -140,7 +147,7 @@ pub async fn renew_ahead(
         expense_category_id: None,
         vendor: None,
         receipt_url: None,
-        notes: None,
+        notes: input.prepaid.as_ref().map(|p| p.note.clone()),
         reference_transaction_id: None,
         original_amount: charge.original_amount,
         discount_amount: charge.discount_amount,

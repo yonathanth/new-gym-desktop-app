@@ -197,6 +197,10 @@ export default function RecordServiceUsageModal({
       setError("Please enter a valid date");
       return;
     }
+    if (totalAmount > 0 && !paymentMethodId) {
+      setError("Choose how the customer paid.");
+      return;
+    }
 
     setLoading(true);
     setError(null);

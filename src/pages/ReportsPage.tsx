@@ -9,7 +9,7 @@ import {
   type ReportSegmentInput,
   type ReportTableDto,
 } from "../api/tauri";
-import { describeQty } from "../utils/inventory";
+import { describeQty, INVENTORY_ENABLED } from "../utils/inventory";
 import {
   ethiopianMonthDays,
   ethiopianToGregorianParts,
@@ -188,7 +188,9 @@ export default function ReportsPage() {
         // The same income, by product: what the inventory column above is made of.
         const from = segments.map((s) => s.start_date).sort()[0];
         const to = segments.map((s) => s.end_date).sort().slice(-1)[0];
-        const sold = await inventorySales(from, to).catch(() => [] as ItemSalesDto[]);
+        const sold = !INVENTORY_ENABLED
+          ? []
+          : await inventorySales(from, to).catch(() => [] as ItemSalesDto[]);
         if (mounted) setStockSales(sold);
       } catch (e: any) {
         if (!mounted) return;

@@ -7,6 +7,10 @@ use crate::repository::additional_service::{
 use crate::repository::RepositoryContext;
 use crate::service::financial::{create_transaction, CreateTransactionInput};
 
+/// Refused rather than guessed: a payment booked under a method nobody picked makes
+/// the till count wrong with nothing to show why.
+pub(crate) const PAYMENT_METHOD_REQUIRED: &str = "Choose how the customer paid before recording this charge.";
+
 #[derive(Debug, thiserror::Error, Serialize)]
 pub enum AdditionalServiceError {
     #[error("validation_error: {0}")]
@@ -780,6 +784,10 @@ pub async fn create_member_subscription(
             return Err(e);
         }
     };
+    if price_paid > 0.0 && input.payment_method_id.is_none() {
+        crate::service::discount::release_use(repo_ctx, discount.as_ref()).await;
+        return Err(AdditionalServiceError::Validation(PAYMENT_METHOD_REQUIRED.into()));
+    }
 
     let inserted = repo::insert_member_additional_subscription(
         &repo_ctx.pool,
@@ -810,14 +818,8 @@ pub async fn create_member_subscription(
     // Financial ledger integration: create income transaction if price > 0
     let mut transaction_id = None;
     if price_paid > 0.0 {
-        // Resolve payment method (if none supplied, fallback to first active method e.g. Cash)
-        let resolved_pm_id = match input.payment_method_id {
-            Some(pm_id) => Some(pm_id),
-            None => crate::repository::financial::list_payment_methods(&repo_ctx.pool, false)
-                .await
-                .ok()
-                .and_then(|list| list.into_iter().next().map(|pm| pm.id)),
-        };
+        // Checked above: a payment always carries the method the desk chose.
+        let resolved_pm_id = input.payment_method_id;
 
         // Resolve income category (Subscription)
         let category_id = crate::repository::financial::get_income_category_by_name(
@@ -1000,18 +1002,18 @@ pub async fn renew_member_subscription(
         }
     };
 
+    if price_paid > 0.0 && input.payment_method_id.is_none() {
+        crate::service::discount::release_use(repo_ctx, discount.as_ref()).await;
+        return Err(AdditionalServiceError::Validation(PAYMENT_METHOD_REQUIRED.into()));
+    }
+
     // The payment first: if it cannot be saved, nothing about the subscription has
     // changed yet, so there is nothing to put back.
     let mut transaction_id = None;
     if price_paid > 0.0 {
-        // Resolve payment method (if none supplied, fallback to existing or first active method)
-        let resolved_pm_id = match input.payment_method_id.or(existing.payment_method_id) {
-            Some(pm_id) => Some(pm_id),
-            None => crate::repository::financial::list_payment_methods(&repo_ctx.pool, false)
-                .await
-                .ok()
-                .and_then(|list| list.into_iter().next().map(|pm| pm.id)),
-        };
+        // Checked above: the method is the one chosen for this renewal, not the last
+        // sale's or a default.
+        let resolved_pm_id = input.payment_method_id;
 
         // Resolve income category (Renewal or fallback to Subscription)
         let mut category_id = crate::repository::financial::get_income_category_by_name(

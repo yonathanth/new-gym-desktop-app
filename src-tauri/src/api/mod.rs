@@ -50,4 +50,5 @@ pub mod people;
 pub mod freeze;
 pub mod member_group;
 pub mod payroll;
+pub mod online_payment;
 

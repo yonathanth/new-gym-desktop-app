@@ -631,8 +631,7 @@ pub async fn update_member(
     if service_changed || new_subscription_start.is_some() {
         // Editing the plan or start is a correction to the period on record, which keeps
         // its payment and so its value, however far the start moves. Only a member whose
-        // plan had ended starts a new period here, paid for by the reactivation this
-        // edit makes.
+        // plan had ended starts a new period here; the edit books no payment for it.
         let change = if status_before == "inactive" {
             crate::repository::plan_history::PeriodChange::Started
         } else {

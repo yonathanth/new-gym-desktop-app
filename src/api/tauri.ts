@@ -197,7 +197,6 @@ export interface UpdateMemberInput {
   freeze_duration_requested?: number | null;
   frozen_start_date?: string | null;
   frozen_reason?: string | null;
-  payment_method_id?: number | null;
   external_member_id?: string | null;
   date_of_birth?: string | null;
   gender?: string | null;
@@ -4532,4 +4531,60 @@ export async function payrollPaid(staffId?: number): Promise<PaidPayout[]> {
 /** Collects payouts paid on the website now; returns how many changed. */
 export async function payrollCollectPaid(): Promise<number> {
   return await invoke<number>("api_payroll_collect_paid");
+}
+
+// ---- Online payments (renewals paid on the website through SantimPay) ----------
+
+/** A renewal a member paid for online, waiting in the inbox or already decided. */
+export interface OnlinePayment {
+  id: number;
+  reference: string;
+  member_id: number;
+  member_name: string;
+  service_id: number;
+  service_name: string;
+  service_period: number;
+  amount: number;
+  paid_via: string | null;
+  phone_number: string | null;
+  provider_txn_id: string | null;
+  paid_at: string | null;
+  /** waiting | applied | rejected | refunded */
+  status: string;
+  decided_by: string | null;
+  decided_at: string | null;
+  note: string | null;
+  transaction_id: number | null;
+  collected_at: string;
+  member_status: string | null;
+  member_end_date: string | null;
+  /** The plan's price today; differs from amount when it changed after paying */
+  current_price: number | null;
+  has_queued_renewal: boolean;
+}
+
+export async function onlinePayments(status?: string): Promise<OnlinePayment[]> {
+  return await invoke<OnlinePayment[]>("api_online_payments", { status: status ?? null });
+}
+
+/** Waiting to be applied, or rejected and not yet refunded. */
+export async function onlinePaymentsWaiting(): Promise<number> {
+  return await invoke<number>("api_online_payments_waiting");
+}
+
+/** Checks the website for new online payments now; returns how many arrived. */
+export async function onlinePaymentsCollect(): Promise<number> {
+  return await invoke<number>("api_online_payments_collect");
+}
+
+export async function onlinePaymentApply(id: number): Promise<OnlinePayment> {
+  return await invoke<OnlinePayment>("api_online_payment_apply", { id });
+}
+
+export async function onlinePaymentReject(id: number, reason: string): Promise<OnlinePayment> {
+  return await invoke<OnlinePayment>("api_online_payment_reject", { id, reason });
+}
+
+export async function onlinePaymentRefunded(id: number, note?: string): Promise<OnlinePayment> {
+  return await invoke<OnlinePayment>("api_online_payment_refunded", { id, note: note ?? null });
 }

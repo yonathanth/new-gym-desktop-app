@@ -405,14 +405,16 @@ pub async fn record_visit(
         .map_err(ServiceUsageError::Validation)?;
     let shares = allocate_discount(&subtotals, discount.as_ref().map_or(0.0, |d| d.amount));
 
-    // The payment method and category are the same for the whole visit.
-    let resolved_pm_id = match input.payment_method_id {
-        Some(pm_id) => Some(pm_id),
-        None => crate::repository::financial::list_payment_methods(&repo_ctx.pool, false)
-            .await
-            .ok()
-            .and_then(|list| list.into_iter().next().map(|pm| pm.id)),
-    };
+    // The payment method and category are the same for the whole visit. A visit that
+    // costs anything is booked with the method the desk chose, never a guessed one.
+    let charged = visit_total - discount.as_ref().map_or(0.0, |d| d.amount);
+    if charged > 0.0 && input.payment_method_id.is_none() {
+        crate::service::discount::release_use(repo_ctx, discount.as_ref()).await;
+        return Err(ServiceUsageError::Validation(
+            crate::service::additional_service::PAYMENT_METHOD_REQUIRED.into(),
+        ));
+    }
+    let resolved_pm_id = input.payment_method_id;
     let mut category_id = crate::repository::financial::get_income_category_by_name(&repo_ctx.pool, "Drop-in")
         .await
         .ok()

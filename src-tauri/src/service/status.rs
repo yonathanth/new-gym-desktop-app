@@ -100,6 +100,33 @@ pub struct ReactivateMemberInput {
     /// A discount on the renewal payment.
     #[serde(default)]
     pub discount_code: Option<String>,
+    /// Set only by the online payments inbox: the renewal was already paid online, so
+    /// that payment is recorded instead of a new charge. Never read from the screen.
+    #[serde(skip)]
+    pub prepaid: Option<Prepaid>,
+}
+
+/// A renewal a member already paid online, applied by staff from the inbox.
+#[derive(Debug, Clone)]
+pub struct Prepaid {
+    pub amount: f64,
+    pub paid_at: DateTime<Utc>,
+    pub payment_method_id: Option<i64>,
+    /// SantimPay reference and how they paid, kept on the payment's notes
+    pub note: String,
+}
+
+impl Prepaid {
+    /// The charge as it was paid: no discount, whatever the plan costs today.
+    pub(crate) fn charge(&self) -> DiscountedCharge {
+        DiscountedCharge {
+            amount: self.amount,
+            original_amount: None,
+            discount_amount: None,
+            discount_id: None,
+            discount_code: None,
+        }
+    }
 }
 
 /// A subscription charge with an optional discount: what is actually paid, and the
@@ -1046,32 +1073,36 @@ pub async fn reactivate_member(
         &repo_ctx.pool,
         "Renewal"
     ).await.ok().flatten().map(|c| c.id);
-    let charge = match discounted_charge(
-        repo_ctx,
-        service.price,
-        input.discount_code.as_deref(),
-        input.new_service_id,
-    )
-    .await
-    {
-        Ok(c) => c,
-        Err(msg) => {
-            repo_member::restore_member(&repo_ctx.pool, &snapshot).await?;
-            return Err(StatusError::Validation(msg));
-        }
+    let charge = match &input.prepaid {
+        Some(p) => p.charge(),
+        None => match discounted_charge(
+            repo_ctx,
+            service.price,
+            input.discount_code.as_deref(),
+            input.new_service_id,
+        )
+        .await
+        {
+            Ok(c) => c,
+            Err(msg) => {
+                repo_member::restore_member(&repo_ctx.pool, &snapshot).await?;
+                return Err(StatusError::Validation(msg));
+            }
+        },
     };
-    let description = match &charge.discount_code {
-        Some(code) => format!("Renewal payment for {} (Discount: {})", service.name, code),
-        None => format!("Renewal payment for {}", service.name),
+    let description = match (&input.prepaid, &charge.discount_code) {
+        (Some(_), _) => format!("Online renewal payment for {}", service.name),
+        (None, Some(code)) => format!("Renewal payment for {} (Discount: {})", service.name, code),
+        (None, None) => format!("Renewal payment for {}", service.name),
     };
     let mut payments = vec![CreateTransactionInput {
         transaction_type: "income".to_string(),
         amount: charge.amount,
-        transaction_date: Utc::now(),
+        transaction_date: input.prepaid.as_ref().map_or_else(Utc::now, |p| p.paid_at),
         description,
         member_id: Some(member_id),
         service_id: Some(input.new_service_id),
-        payment_method_id: input.payment_method_id,
+        payment_method_id: input.prepaid.as_ref().map_or(input.payment_method_id, |p| p.payment_method_id),
         income_category_id: category_id,
         payment_status: Some("paid".to_string()),
         subscription_period_start: Some(input.subscription_start_date),
@@ -1079,7 +1110,7 @@ pub async fn reactivate_member(
         expense_category_id: None,
         vendor: None,
         receipt_url: None,
-        notes: None,
+        notes: input.prepaid.as_ref().map(|p| p.note.clone()),
         reference_transaction_id: None,
         original_amount: charge.original_amount,
         discount_amount: charge.discount_amount,

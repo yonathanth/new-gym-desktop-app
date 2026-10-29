@@ -1,5 +1,8 @@
 import type { InventoryUnits, QtyInput } from "../api/tauri";
 
+// Inventory is hidden from the app for now; flip to true to bring the screens back.
+export const INVENTORY_ENABLED = false;
+
 /*
  * Packs and units on screen. These mirror service/inventory_units.rs so a preview
  * matches what is booked; the backend still checks and prices everything itself.
