@@ -739,6 +739,7 @@ fn new_person_input(
         remark: None,
         objective: None,
         discount_code: None,
+        prepaid: None,
     }
 }
 

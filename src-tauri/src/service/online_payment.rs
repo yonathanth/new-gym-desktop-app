@@ -1,5 +1,6 @@
-//! Renewals paid online on the website. Collected into an inbox and applied or rejected
-//! by staff; nothing here changes a member or books money on its own.
+//! Memberships paid online on the website: members' renewals, and new people joining.
+//! Collected into an inbox and applied or rejected by staff; nothing here changes a
+//! member, registers one or books money on its own.
 //!
 //! Keep every row: never add a cleanup that deletes online payments, nor the attendance
 //! that shows the period was used. The SantimPay agreement (§12) requires transaction
@@ -16,8 +17,14 @@ use crate::service::status::{Prepaid, StatusError};
 pub struct OnlinePayment {
     pub id: i64,
     pub reference: String,
-    pub member_id: i64,
+    /// renewal | join
+    pub kind: String,
+    /// Empty for a join until it is applied and the member exists
+    pub member_id: Option<i64>,
     pub member_name: String,
+    pub contact_phone: Option<String>,
+    pub email: Option<String>,
+    pub potential_customer_cloud_id: Option<i64>,
     pub service_id: i64,
     pub service_name: String,
     pub service_period: i64,
@@ -44,15 +51,25 @@ pub struct OnlinePaymentView {
     /// The plan's price today; differs from `amount` when it changed after paying
     pub current_price: Option<f64>,
     pub has_queued_renewal: bool,
+    /// A join whose number already belongs to a member here: likely a duplicate
+    pub phone_member: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
 struct WebOnlinePayment {
     reference: String,
+    #[serde(default = "renewal")]
+    kind: String,
     #[serde(rename = "memberLocalId")]
-    member_id: i64,
+    member_id: Option<i64>,
     #[serde(rename = "memberName")]
     member_name: String,
+    #[serde(rename = "contactPhone", default)]
+    contact_phone: Option<String>,
+    #[serde(rename = "contactEmail", default)]
+    email: Option<String>,
+    #[serde(rename = "potentialCustomerId", default)]
+    potential_customer_cloud_id: Option<i64>,
     #[serde(rename = "serviceLocalId")]
     service_id: i64,
     #[serde(rename = "serviceName")]
@@ -70,20 +87,36 @@ struct WebOnlinePayment {
     paid_at: Option<DateTime<Utc>>,
 }
 
+fn renewal() -> String {
+    "renewal".into()
+}
+
+const COLUMNS: &str = "id, reference, kind, member_id, member_name, contact_phone, email, potential_customer_cloud_id,
+                service_id, service_name, service_period, amount, paid_via, phone_number, provider_txn_id, paid_at,
+                status, decided_by, decided_at, note, transaction_id, collected_at";
+
+/// The website keeps numbers as +2519XXXXXXXX; members here are written 09XXXXXXXX.
+fn local_phone(raw: &str) -> String {
+    let digits: String = raw.chars().filter(|c| c.is_ascii_digit()).collect();
+    match digits.len() {
+        12 if digits.starts_with("251") => format!("0{}", &digits[3..]),
+        9 => format!("0{}", digits),
+        _ => digits,
+    }
+}
+
 fn db(e: sqlx::Error) -> StatusError {
     log::error!("[ONLINE-PAY] {}", e);
     StatusError::Database
 }
 
 pub async fn list(pool: &SqlitePool, status: Option<&str>) -> Result<Vec<OnlinePaymentView>, StatusError> {
-    let rows: Vec<OnlinePayment> = sqlx::query_as(
-        "SELECT id, reference, member_id, member_name, service_id, service_name, service_period, amount,
-                paid_via, phone_number, provider_txn_id, paid_at, status, decided_by, decided_at, note,
-                transaction_id, collected_at
+    let rows: Vec<OnlinePayment> = sqlx::query_as(&format!(
+        "SELECT {COLUMNS}
            FROM online_payment WHERE (? IS NULL OR status = ?)
           ORDER BY CASE status WHEN 'waiting' THEN 0 WHEN 'rejected' THEN 1 ELSE 2 END, id DESC
-          LIMIT 300",
-    )
+          LIMIT 300"
+    ))
     .bind(status)
     .bind(status)
     .fetch_all(pool)
@@ -91,26 +124,47 @@ pub async fn list(pool: &SqlitePool, status: Option<&str>) -> Result<Vec<OnlineP
     .map_err(db)?;
     let mut out = Vec::with_capacity(rows.len());
     for p in rows {
-        let member: Option<(String, DateTime<Utc>)> =
-            sqlx::query_as("SELECT status, subscription_end_date FROM member WHERE id = ?")
-                .bind(p.member_id)
+        let member: Option<(String, DateTime<Utc>)> = match p.member_id {
+            Some(id) => sqlx::query_as("SELECT status, subscription_end_date FROM member WHERE id = ?")
+                .bind(id)
                 .fetch_optional(pool)
                 .await
-                .map_err(db)?;
+                .map_err(db)?,
+            None => None,
+        };
         let current_price: Option<f64> = sqlx::query_scalar("SELECT price FROM service WHERE id = ?")
             .bind(p.service_id)
             .fetch_optional(pool)
             .await
             .map_err(db)?;
-        let has_queued_renewal = crate::repository::subscription_change::queued_plan(pool, p.member_id)
-            .await
-            .map_err(db)?
-            .is_some();
+        let has_queued_renewal = match p.member_id {
+            Some(id) => crate::repository::subscription_change::queued_plan(pool, id)
+                .await
+                .map_err(db)?
+                .is_some(),
+            None => false,
+        };
+        let phone_member: Option<String> = match (&p.kind[..], p.status.as_str(), p.contact_phone.as_deref()) {
+            ("join", "waiting", Some(phone)) => {
+                let key: String = local_phone(phone).chars().rev().take(9).collect::<Vec<_>>().into_iter().rev().collect();
+                sqlx::query_scalar(
+                    "SELECT full_name FROM member
+                      WHERE substr(replace(replace(replace(phone_number, ' ', ''), '-', ''), '+', ''), -9) = ?
+                      LIMIT 1",
+                )
+                .bind(key)
+                .fetch_optional(pool)
+                .await
+                .map_err(db)?
+            }
+            _ => None,
+        };
         out.push(OnlinePaymentView {
             member_status: member.as_ref().map(|m| m.0.clone()),
             member_end_date: member.map(|m| m.1),
             current_price,
             has_queued_renewal,
+            phone_member,
             payment: p,
         });
     }
@@ -125,12 +179,7 @@ pub async fn waiting_count(pool: &SqlitePool) -> Result<i64, StatusError> {
 }
 
 async fn get(pool: &SqlitePool, id: i64) -> Result<OnlinePayment, StatusError> {
-    sqlx::query_as(
-        "SELECT id, reference, member_id, member_name, service_id, service_name, service_period, amount,
-                paid_via, phone_number, provider_txn_id, paid_at, status, decided_by, decided_at, note,
-                transaction_id, collected_at
-           FROM online_payment WHERE id = ?",
-    )
+    sqlx::query_as(&format!("SELECT {COLUMNS} FROM online_payment WHERE id = ?"))
     .bind(id)
     .fetch_optional(pool)
     .await
@@ -139,8 +188,9 @@ async fn get(pool: &SqlitePool, id: i64) -> Result<OnlinePayment, StatusError> {
 }
 
 /// Starts the period the member paid for: queued behind the current one while they are
-/// still on it, from today when it has ended. The online payment is recorded as the
-/// renewal's payment (SantimPay, dated when they paid); nothing is charged again.
+/// still on it, from today when it has ended. A join registers the person as a new
+/// member starting today. The online payment is recorded as the plan's payment
+/// (SantimPay, dated when they paid); nothing is charged again.
 pub async fn apply(repo: &RepositoryContext, id: i64, by: Option<&str>) -> Result<OnlinePayment, StatusError> {
     let p = get(&repo.pool, id).await?;
     if p.status != "waiting" {
@@ -161,11 +211,15 @@ pub async fn apply(repo: &RepositoryContext, id: i64, by: Option<&str>) -> Resul
             p.provider_txn_id.as_deref().map(|t| format!(", txn {}", t)).unwrap_or_default()
         ),
     };
-    let member = crate::service::member::get_member_by_id(repo, p.member_id).await?;
+    let member_id = match p.member_id {
+        Some(member_id) => member_id,
+        None => return apply_join(repo, &p, prepaid, method, by).await,
+    };
+    let member = crate::service::member::get_member_by_id(repo, member_id).await?;
     if member.status == "active" || member.status == "frozen" {
         crate::service::renewal::renew_ahead(
             repo,
-            p.member_id,
+            member_id,
             crate::service::renewal::RenewAheadInput {
                 new_service_id: p.service_id,
                 payment_method_id: method,
@@ -180,7 +234,7 @@ pub async fn apply(repo: &RepositoryContext, id: i64, by: Option<&str>) -> Resul
     } else {
         crate::service::status::reactivate_member(
             repo,
-            p.member_id,
+            member_id,
             crate::service::status::ReactivateMemberInput {
                 new_service_id: p.service_id,
                 subscription_start_date: Utc::now(),
@@ -197,22 +251,91 @@ pub async fn apply(repo: &RepositoryContext, id: i64, by: Option<&str>) -> Resul
     let tx: Option<i64> = sqlx::query_scalar(
         "SELECT id FROM \"transaction\" WHERE member_id = ? AND notes LIKE ? ORDER BY id DESC LIMIT 1",
     )
-    .bind(p.member_id)
+    .bind(member_id)
     .bind(format!("%{}%", p.reference))
     .fetch_optional(&repo.pool)
     .await
     .map_err(db)?;
+    mark_applied(repo, id, member_id, tx, by).await
+}
+
+async fn mark_applied(
+    repo: &RepositoryContext,
+    id: i64,
+    member_id: i64,
+    tx: Option<i64>,
+    by: Option<&str>,
+) -> Result<OnlinePayment, StatusError> {
     sqlx::query(
         "UPDATE online_payment SET status = 'applied', decided_by = ?, decided_at = CURRENT_TIMESTAMP,
-                transaction_id = ? WHERE id = ? AND status = 'waiting'",
+                transaction_id = ?, member_id = ? WHERE id = ? AND status = 'waiting'",
     )
     .bind(by)
     .bind(tx)
+    .bind(member_id)
     .bind(id)
     .execute(&repo.pool)
     .await
     .map_err(db)?;
     get(&repo.pool, id).await
+}
+
+/// Someone who joined on the website: registered as an active member from today on the
+/// plan they paid for, with that payment booked. Their registration, if it has arrived
+/// among the leads, is marked converted so no one registers them twice.
+async fn apply_join(
+    repo: &RepositoryContext,
+    p: &OnlinePayment,
+    prepaid: Prepaid,
+    method: Option<i64>,
+    by: Option<&str>,
+) -> Result<OnlinePayment, StatusError> {
+    let phone = local_phone(p.contact_phone.as_deref().or(p.phone_number.as_deref()).unwrap_or_default());
+    let member = crate::service::member::create_member(
+        repo,
+        None,
+        crate::service::member::CreateMemberInput {
+            full_name: p.member_name.clone(),
+            service_id: p.service_id,
+            phone_number: phone,
+            email: p.email.clone(),
+            profile_image_url: None,
+            fingerprint_template: None,
+            status: Some("active".into()),
+            subscription_start_date: Some(Utc::now()),
+            payment_method_id: method,
+            registration_fee_amount: None,
+            includes_trainer: None,
+            trainer_add_on_amount: None,
+            record_payment: Some(true),
+            goals: None,
+            blood_type: None,
+            age: None,
+            height: None,
+            telegram_username: None,
+            remark: None,
+            objective: None,
+            discount_code: None,
+            prepaid: Some(prepaid),
+        },
+    )
+    .await?;
+    if let Some(cloud_id) = p.potential_customer_cloud_id {
+        if let Ok(Some(lead)) = crate::repository::potential_customer::find_by_cloud_id(&repo.pool, cloud_id).await {
+            if lead.status != "converted" {
+                let _ = crate::repository::potential_customer::mark_as_converted(&repo.pool, lead.id, member.id).await;
+            }
+        }
+    }
+    let tx: Option<i64> = sqlx::query_scalar(
+        "SELECT id FROM \"transaction\" WHERE member_id = ? AND notes LIKE ? ORDER BY id DESC LIMIT 1",
+    )
+    .bind(member.id)
+    .bind(format!("%{}%", p.reference))
+    .fetch_optional(&repo.pool)
+    .await
+    .map_err(db)?;
+    mark_applied(repo, p.id, member.id, tx, by).await
 }
 
 /// Not applied: the money goes back to the member by hand. Nothing was booked for it.
@@ -283,14 +406,19 @@ pub async fn sync_with_website(repo: &RepositoryContext) -> Result<usize, String
         let rows: Vec<WebOnlinePayment> = resp.json().await.unwrap_or_default();
         for r in rows {
             let done = sqlx::query(
-                "INSERT INTO online_payment (reference, member_id, member_name, service_id, service_name,
-                        service_period, amount, paid_via, phone_number, provider_txn_id, paid_at, reported_status)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'paid')
+                "INSERT INTO online_payment (reference, kind, member_id, member_name, contact_phone, email,
+                        potential_customer_cloud_id, service_id, service_name, service_period, amount, paid_via,
+                        phone_number, provider_txn_id, paid_at, reported_status)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'paid')
                  ON CONFLICT(reference) DO NOTHING",
             )
             .bind(&r.reference)
+            .bind(&r.kind)
             .bind(r.member_id)
             .bind(&r.member_name)
+            .bind(&r.contact_phone)
+            .bind(&r.email)
+            .bind(r.potential_customer_cloud_id)
             .bind(r.service_id)
             .bind(&r.service_name)
             .bind(r.service_period)
@@ -316,15 +444,15 @@ pub async fn sync_with_website(repo: &RepositoryContext) -> Result<usize, String
     }
 
     // Decisions made while offline, or whose report failed, go now.
-    let unreported: Vec<(String, String, Option<String>, Option<String>)> = sqlx::query_as(
-        "SELECT reference, status, decided_by, note FROM online_payment
+    let unreported: Vec<(String, String, Option<String>, Option<String>, Option<i64>)> = sqlx::query_as(
+        "SELECT reference, status, decided_by, note, member_id FROM online_payment
           WHERE status IN ('applied', 'rejected', 'refunded')
             AND COALESCE(reported_status, '') <> status",
     )
     .fetch_all(&repo.pool)
     .await
     .map_err(|e| e.to_string())?;
-    for (reference, status, by, note) in unreported {
+    for (reference, status, by, note, member_id) in unreported {
         // The website walks paid -> rejected -> refunded one step at a time.
         let steps: &[&str] = match status.as_str() {
             "refunded" => &["rejected", "refunded"],
@@ -338,7 +466,7 @@ pub async fn sync_with_website(repo: &RepositoryContext) -> Result<usize, String
                 &format!("online-payments/{}/decision", reference),
             );
             let sent = auth(client.post(&url))
-                .json(&serde_json::json!({ "status": step, "by": by, "note": note }))
+                .json(&serde_json::json!({ "status": step, "by": by, "note": note, "memberLocalId": member_id }))
                 .send()
                 .await;
             ok = matches!(&sent, Ok(r) if r.status().is_success());

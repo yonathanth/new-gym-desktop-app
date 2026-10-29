@@ -4539,8 +4539,15 @@ export async function payrollCollectPaid(): Promise<number> {
 export interface OnlinePayment {
   id: number;
   reference: string;
-  member_id: number;
+  /** renewal | join (someone new, from the website) */
+  kind: string;
+  /** Empty for a join until it is applied and the member exists */
+  member_id: number | null;
   member_name: string;
+  /** A join's own number and email */
+  contact_phone: string | null;
+  email: string | null;
+  potential_customer_cloud_id: number | null;
   service_id: number;
   service_name: string;
   service_period: number;
@@ -4561,6 +4568,8 @@ export interface OnlinePayment {
   /** The plan's price today; differs from amount when it changed after paying */
   current_price: number | null;
   has_queued_renewal: boolean;
+  /** A join whose number already belongs to this member: likely a duplicate */
+  phone_member: string | null;
 }
 
 export async function onlinePayments(status?: string): Promise<OnlinePayment[]> {
