@@ -943,6 +943,7 @@ mod tests {
                 includes_trainer: None,
                 trainer_add_on_amount: None,
                 discount_code: None,
+                prepaid: None,
             }
         }
 
@@ -1536,6 +1537,7 @@ mod tests {
                 includes_trainer: None,
                 trainer_add_on_amount: None,
                 discount_code: None,
+                prepaid: None,
             };
             crate::service::status::reactivate_member(&ctx, m.id, renew(Some(999_999)))
                 .await
@@ -1679,6 +1681,7 @@ mod tests {
             includes_trainer: None,
             trainer_add_on_amount: None,
             discount_code: None,
+            prepaid: None,
         }
     }
 
@@ -1821,7 +1824,7 @@ mod tests {
                 .execute(&pool).await.unwrap();
 
             use crate::service::service_usage::{record_visit, RecordVisitInput, VisitItemInput};
-            let visit = record_visit(&ctx, RecordVisitInput {
+            let input = |payment_method_id: Option<i64>| RecordVisitInput {
                 items: vec![
                     VisitItemInput { usage_service_id: 1, quantity: Some(1) },
                     VisitItemInput { usage_service_id: 2, quantity: Some(1) },
@@ -1830,15 +1833,22 @@ mod tests {
                 member_id: None,
                 customer_name: Some("Guest".into()),
                 customer_phone: None,
-                payment_method_id: None,
+                payment_method_id,
                 usage_date: None,
                 notes: None,
                 trainer_staff_id: None,
                 trainer_name: None,
                 discount_code: Some("TEN".into()),
-            })
-            .await
-            .expect("visit");
+            };
+
+            // No method chosen: refused, not booked under a guessed one.
+            record_visit(&ctx, input(None)).await.expect_err("a paid visit needs a payment method");
+            let (nothing,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM \"transaction\"").fetch_one(&pool).await.unwrap();
+            assert_eq!(nothing, 0);
+
+            let (method,): (i64,) = sqlx::query_as("SELECT id FROM payment_method ORDER BY id LIMIT 1")
+                .fetch_one(&pool).await.unwrap();
+            let visit = record_visit(&ctx, input(Some(method))).await.expect("visit");
             let amounts: Vec<f64> = visit.iter().map(|u| u.total_amount).collect();
             assert_eq!(amounts, vec![100.0, 260.0], "10% of 400 comes off the massage");
             let (booked, discounted): (f64, i64) = sqlx::query_as(
@@ -2015,7 +2025,7 @@ mod tests {
             full_name: m.full_name.clone(), service_id: None, phone_number: m.phone_number.clone(), email: None,
             profile_image_url: None, fingerprint_template: None, subscription_start_date: None,
             subscription_used_count: None, freeze_duration_requested: None, frozen_start_date: None,
-            frozen_reason: None, payment_method_id: None, goals: None, blood_type: None, age: None, height: None,
+            frozen_reason: None, goals: None, blood_type: None, age: None, height: None,
             telegram_username: None, remark: None, objective: None, change_reason: Some("Fixing a mistake".into()),
         }
     }

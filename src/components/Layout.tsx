@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect, useState } from "react";
-import { notificationUnreadCount, deviceUnlockDoor, inventoryPendingCount } from "../api/tauri";
+import { notificationUnreadCount, deviceUnlockDoor, inventoryPendingCount, onlinePaymentsWaiting } from "../api/tauri";
 import { useActiveAccessDevice } from "../utils/accessDevice";
 import { useAuth } from "../AuthContext";
 import { useTheme } from "../utils/theme";
@@ -24,6 +24,7 @@ export default function Layout({
   const [theme, setTheme] = useTheme();
   const [unreadCount, setUnreadCount] = useState<number>(0);
   const [stockWaiting, setStockWaiting] = useState<number>(0);
+  const [paymentsWaiting, setPaymentsWaiting] = useState<number>(0);
   const { terminalSelected, terminalActive, terminalConnected, loading: deviceLoading } =
     useActiveAccessDevice();
   const [unlocking, setUnlocking] = useState(false);
@@ -61,6 +62,23 @@ export default function Layout({
       mounted = false;
     };
   }, [currentRoute]);
+
+  // Online renewals waiting for staff; collected from the website every few minutes.
+  useEffect(() => {
+    let mounted = true;
+    const refresh = () =>
+      onlinePaymentsWaiting()
+        .then((n) => mounted && setPaymentsWaiting(n))
+        .catch(() => undefined);
+    refresh();
+    const timer = setInterval(refresh, 60_000);
+    window.addEventListener("online-payments:changed", refresh);
+    return () => {
+      mounted = false;
+      clearInterval(timer);
+      window.removeEventListener("online-payments:changed", refresh);
+    };
+  }, [currentRoute, currentUser?.id]);
 
   // Stock handed to whoever is signed in, still to be accepted.
   useEffect(() => {
@@ -175,6 +193,13 @@ export default function Layout({
             active={currentRoute === "potential_customers"}
             collapsed={collapsed}
             onClick={() => onNavigate("potential_customers")}
+          />
+          <NavItem
+            icon={<FinanceIcon />}
+            label={paymentsWaiting > 0 ? `Online Payments (${paymentsWaiting})` : "Online Payments"}
+            active={currentRoute === "online_payments"}
+            collapsed={collapsed}
+            onClick={() => onNavigate("online_payments")}
           />
           <NavItem
             icon={<FinanceIcon />}

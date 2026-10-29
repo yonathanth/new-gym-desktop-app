@@ -22,6 +22,7 @@ import FinancialPage from "./pages/FinancialPage";
 import ReportsPage from "./pages/ReportsPage";
 import HealthMetricsHistoryPage from "./pages/HealthMetricsHistoryPage";
 import PotentialCustomersPage from "./pages/PotentialCustomersPage";
+import OnlinePaymentsPage from "./pages/OnlinePaymentsPage";
 import StaffPage from "./pages/StaffPage";
 import SmsPage from "./pages/SmsPage";
 import ServiceUsagePage from "./pages/ServiceUsagePage";
@@ -43,6 +44,7 @@ type RouteKey =
   | "members"
   | "groups"
   | "potential_customers"
+  | "online_payments"
   | "staff"
   | "sms"
   | "notifications"
@@ -274,6 +276,9 @@ function App() {
       break;
     case "potential_customers":
       content = <PotentialCustomersPage />;
+      break;
+    case "online_payments":
+      content = <OnlinePaymentsPage />;
       break;
     case "logs":
       content = <LogsPage />;

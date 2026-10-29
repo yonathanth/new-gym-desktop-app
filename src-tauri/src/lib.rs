@@ -174,8 +174,13 @@ pub fn run() {
         });
         // Payroll: payouts kept current, approvals from the website recorded, and
         // personal-training trainers released when their add-on ends.
+        let online_pay_repo = payroll_repo.clone();
         tauri::async_runtime::spawn(async move {
             crate::service::payroll::run_scheduler_loop(payroll_repo).await;
+        });
+        // Online renewals paid on the website: collected into the inbox for staff.
+        tauri::async_runtime::spawn(async move {
+            crate::service::online_payment::run_scheduler_loop(online_pay_repo).await;
         });
       });
 
@@ -429,6 +434,12 @@ pub fn run() {
         crate::api::settings::api_finance_start_date_set,
         crate::api::payroll::api_payroll_paid,
         crate::api::payroll::api_payroll_collect_paid,
+        crate::api::online_payment::api_online_payments,
+        crate::api::online_payment::api_online_payments_waiting,
+        crate::api::online_payment::api_online_payments_collect,
+        crate::api::online_payment::api_online_payment_apply,
+        crate::api::online_payment::api_online_payment_reject,
+        crate::api::online_payment::api_online_payment_refunded,
         crate::api::user::api_user_delete,
         crate::api::user::api_user_authenticate,
       crate::api::user::api_user_sign_out,
