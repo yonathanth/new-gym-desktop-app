@@ -98,6 +98,10 @@ pub struct CreateMemberInput {
     pub objective: Option<String>,
     #[serde(default)]
     pub discount_code: Option<String>,
+    /// The plan was already paid online (someone joining from the website): its payment
+    /// is booked as paid then, by SantimPay, at that amount, instead of being charged.
+    #[serde(skip)]
+    pub prepaid: Option<crate::service::status::Prepaid>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -529,9 +533,20 @@ async fn create_member_validated(
             includes_trainer: input.includes_trainer,
         };
         let booked = match registration_payments(repo_ctx, &member, &charges).await {
-            Ok(payments) => crate::service::financial::book_payments(repo_ctx, payments)
-                .await
-                .map_err(|e| crate::service::financial::payment_failed_message(&e)),
+            Ok(mut payments) => {
+                if let Some(paid) = &input.prepaid {
+                    for p in payments.iter_mut().filter(|p| p.service_id.is_some()) {
+                        p.amount = paid.amount;
+                        p.transaction_date = paid.paid_at;
+                        p.payment_method_id = paid.payment_method_id;
+                        p.description = p.description.replacen("Subscription payment", "Online subscription payment", 1);
+                        p.notes = Some(paid.note.clone());
+                    }
+                }
+                crate::service::financial::book_payments(repo_ctx, payments)
+                    .await
+                    .map_err(|e| crate::service::financial::payment_failed_message(&e))
+            }
             Err(msg) => Err(msg),
         };
         match booked {

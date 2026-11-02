@@ -21,8 +21,9 @@ const STATUS_LABEL: Record<string, { text: string; color: string }> = {
 };
 
 /**
- * Renewals members paid for on the website. Nothing changes a member until someone
- * here applies the payment; a rejected one is refunded by hand.
+ * Renewals members paid for on the website, and new people who joined there. Nothing
+ * changes (and no one is registered) until someone here applies the payment; a
+ * rejected one is refunded by hand.
  */
 export default function OnlinePaymentsPage() {
   const { canManageStaff } = useAuth();
@@ -86,7 +87,8 @@ export default function OnlinePaymentsPage() {
         <div>
           <h1 style={{ margin: 0, fontSize: 20 }}>Online Payments</h1>
           <p style={{ margin: "4px 0 0", color: "var(--c-94a3b8)", fontSize: 13 }}>
-            Renewals paid on the website. Apply one to start the period it paid for; nothing changes until you do.
+            Renewals and new joins paid on the website. Apply one to start the period it paid for (a join registers the
+            new member); nothing changes until you do.
           </p>
         </div>
         <button type="button" className="button ghost" onClick={checkNow} disabled={checking}>
@@ -104,6 +106,7 @@ export default function OnlinePaymentsPage() {
       ) : (
         rows.map((p) => {
           const s = STATUS_LABEL[p.status] ?? { text: p.status, color: "inherit" };
+          const join = p.kind === "join";
           const lapsed = p.member_status !== "active" && p.member_status !== "frozen";
           const priceChanged = p.current_price != null && Math.abs(p.current_price - p.amount) > 0.01;
           return (
@@ -111,12 +114,24 @@ export default function OnlinePaymentsPage() {
               <div style={{ display: "flex", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
                 <div>
                   <div style={{ fontWeight: 600 }}>
-                    {p.member_name} <span style={{ color: "var(--c-94a3b8)", fontWeight: 400 }}>#{p.member_id}</span>
+                    {p.member_name}{" "}
+                    {p.member_id != null && <span style={{ color: "var(--c-94a3b8)", fontWeight: 400 }}>#{p.member_id}</span>}
+                    {join && (
+                      <span style={{ marginLeft: 8, fontSize: 11, padding: "2px 8px", borderRadius: 10, background: "var(--c-1e3a8a, #1e3a8a)", color: "#bfdbfe" }}>
+                        New member
+                      </span>
+                    )}
                   </div>
                   <div style={{ fontSize: 13, color: "var(--c-94a3b8)" }}>
                     {p.service_name} ({p.service_period} days) · paid {date(p.paid_at)} via {p.paid_via ?? "SantimPay"}
                     {p.phone_number ? ` · ${p.phone_number}` : ""}
                   </div>
+                  {join && (
+                    <div style={{ fontSize: 13, color: "var(--c-94a3b8)" }}>
+                      Contact: {p.contact_phone ?? "—"}
+                      {p.email ? ` · ${p.email}` : ""}
+                    </div>
+                  )}
                 </div>
                 <div style={{ textAlign: "right" }}>
                   <div style={{ fontWeight: 600 }}>{money(p.amount)}</div>
@@ -127,7 +142,18 @@ export default function OnlinePaymentsPage() {
               {p.status === "waiting" && (
                 <>
                   <div style={{ fontSize: 13 }}>
-                    {p.has_queued_renewal ? (
+                    {join ? (
+                      <>
+                        Joined on the website: applying registers them as an <b>active member from today</b> with this
+                        payment recorded. Add their fingerprint and photo when they come in.
+                        {p.phone_member && (
+                          <div style={{ color: "var(--c-fbbf24, #fbbf24)", marginTop: 4 }}>
+                            {p.phone_member} already has this phone number. If it is the same person, reject and refund
+                            instead (or renew them at the desk).
+                          </div>
+                        )}
+                      </>
+                    ) : p.has_queued_renewal ? (
                       <span style={{ color: "var(--c-f87171, #f87171)" }}>
                         This member already has a renewal paid ahead; applying is refused. Reject and refund instead.
                       </span>
@@ -171,10 +197,16 @@ export default function OnlinePaymentsPage() {
                       <button
                         type="button"
                         className="button primary"
-                        disabled={busy === p.id || p.has_queued_renewal}
-                        onClick={() => act(p.id, () => onlinePaymentApply(p.id), `Applied for ${p.member_name}.`)}
+                        disabled={busy === p.id || (!join && p.has_queued_renewal)}
+                        onClick={() =>
+                          act(
+                            p.id,
+                            () => onlinePaymentApply(p.id),
+                            join ? `${p.member_name} is now a member.` : `Applied for ${p.member_name}.`,
+                          )
+                        }
                       >
-                        {busy === p.id ? "Applying…" : "Apply renewal"}
+                        {busy === p.id ? "Applying…" : join ? "Register member" : "Apply renewal"}
                       </button>
                       {canManageStaff && (
                         <button type="button" className="button ghost" onClick={() => setRejecting({ id: p.id, reason: "" })}>

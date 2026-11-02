@@ -29,8 +29,9 @@ pub async fn api_online_payments_collect(svc: State<'_, ServiceContext>) -> Resu
         .map_err(|e| ApiError::Validation(format!("Could not reach the website: {}", e)))
 }
 
-/// Starts the renewal the member paid for online. Same as renewing at the desk, with
-/// the online payment recorded instead of a new charge.
+/// Starts the renewal the member paid for online, or registers someone who joined
+/// online. Same as doing it at the desk, with the online payment recorded instead of a
+/// new charge.
 #[tauri::command]
 pub async fn api_online_payment_apply(svc: State<'_, ServiceContext>, id: i64) -> Result<OnlinePayment, ApiError> {
     let by = signed_in_name(&svc);
@@ -40,11 +41,17 @@ pub async fn api_online_payment_apply(svc: State<'_, ServiceContext>, id: i64) -
         audit::AREA_MEMBER,
         "online_payment_apply",
         "member",
-        p.member_id,
-        format!(
-            "Applied online payment {} for member #{}: {} ({} days), {:.2} ETB",
-            p.reference, p.member_id, p.service_name, p.service_period, p.amount
-        ),
+        p.member_id.unwrap_or_default(),
+        match (p.kind.as_str(), p.member_id) {
+            ("join", Some(m)) => format!(
+                "Applied online join payment {}: registered {} as member #{} on {} ({} days), {:.2} ETB",
+                p.reference, p.member_name, m, p.service_name, p.service_period, p.amount
+            ),
+            _ => format!(
+                "Applied online payment {} for member #{}: {} ({} days), {:.2} ETB",
+                p.reference, p.member_id.unwrap_or_default(), p.service_name, p.service_period, p.amount
+            ),
+        },
     )
     .await;
     let _ = online_payment::sync_with_website(&svc.repo).await;
@@ -66,8 +73,8 @@ pub async fn api_online_payment_reject(
         audit::AREA_MEMBER,
         "online_payment_reject",
         "member",
-        p.member_id,
-        format!("Rejected online payment {} ({:.2} ETB) for member #{}: {}", p.reference, p.amount, p.member_id, reason.trim()),
+        p.member_id.unwrap_or_default(),
+        format!("Rejected online payment {} ({:.2} ETB) for {}: {}", p.reference, p.amount, p.member_name, reason.trim()),
     )
     .await;
     let _ = online_payment::sync_with_website(&svc.repo).await;
@@ -89,7 +96,7 @@ pub async fn api_online_payment_refunded(
         audit::AREA_MEMBER,
         "online_payment_refunded",
         "member",
-        p.member_id,
+        p.member_id.unwrap_or_default(),
         format!("Refunded online payment {} ({:.2} ETB) by hand", p.reference, p.amount),
     )
     .await;

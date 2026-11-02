@@ -1468,6 +1468,7 @@ mod tests {
             registration_fee_amount: Some(200.0), includes_trainer: None, trainer_add_on_amount: None,
             record_payment: None, goals: None, blood_type: None, age: None, height: None,
             telegram_username: None, remark: None, objective: None, discount_code: None,
+            prepaid: None,
         }
     }
 
