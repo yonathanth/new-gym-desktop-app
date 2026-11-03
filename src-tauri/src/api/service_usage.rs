@@ -41,6 +41,7 @@ pub async fn api_usage_service_create(
     svc: State<'_, ServiceContext>,
     input: CreateUsageServiceInput,
 ) -> Result<UsageServiceDto, ApiError> {
+    crate::api::error::require_perm(&svc, "services.create")?;
     let s = create_usage_service(&svc.repo, input)
         .await
         .map_err(ApiError::from)?;
@@ -54,6 +55,7 @@ pub async fn api_usage_service_update(
     id: i64,
     input: UpdateUsageServiceInput,
 ) -> Result<UsageServiceDto, ApiError> {
+    crate::api::error::require_perm(&svc, "services.edit")?;
     let before = crate::service::service_usage::get_usage_service(&svc.repo, id).await.ok();
     let s = update_usage_service(&svc.repo, id, input)
         .await
@@ -79,6 +81,7 @@ pub async fn api_usage_service_delete(
     svc: State<'_, ServiceContext>,
     id: i64,
 ) -> Result<bool, ApiError> {
+    crate::api::error::require_perm(&svc, "services.delete")?;
     let name = crate::service::service_usage::get_usage_service(&svc.repo, id).await.map(|x| x.name).unwrap_or_default();
     let deleted = delete_usage_service(&svc.repo, id)
         .await
@@ -96,6 +99,7 @@ pub async fn api_service_usage_record(
     svc: State<'_, ServiceContext>,
     input: RecordServiceUsageInput,
 ) -> Result<ServiceUsageDto, ApiError> {
+    crate::api::error::require_perm(&svc, "dropins.record")?;
     let recorded = record_service_usage(&svc.repo, input)
         .await
         .map_err(ApiError::from)?;
@@ -120,6 +124,7 @@ pub async fn api_service_usage_record_visit(
     svc: State<'_, ServiceContext>,
     input: crate::service::service_usage::RecordVisitInput,
 ) -> Result<Vec<ServiceUsageDto>, ApiError> {
+    crate::api::error::require_perm(&svc, "dropins.record")?;
     let recorded = crate::service::service_usage::record_visit(&svc.repo, input)
         .await
         .map_err(ApiError::from)?;

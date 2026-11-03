@@ -18,6 +18,7 @@ pub async fn api_reports_financial_tables(
     svc: State<'_, ServiceContext>,
     segments: Vec<ReportSegmentInput>,
 ) -> Result<Vec<ReportTableDto>, ApiError> {
+    crate::api::error::require_perm(&svc, "reports.view")?;
     build_financial_reports(&svc.repo, segments)
         .await
         .map_err(ApiError::from)

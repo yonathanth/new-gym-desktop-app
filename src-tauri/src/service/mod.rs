@@ -15,6 +15,10 @@ pub struct Session {
     pub user_id: i64,
     pub username: String,
     pub role: String,
+    /// Role defaults plus this person's grants and denies, read at sign-in. Only one
+    /// person is signed in at a time, and an admin can't change their own, so this
+    /// can't go stale under the person using it.
+    pub permissions: std::collections::HashSet<String>,
 }
 
 #[derive(Clone)]
@@ -62,9 +66,28 @@ impl ServiceContext {
         matches!(self.role().as_str(), "admin" | "root")
     }
 
-    /// Admins and supervisors: the staff screen and non-admin accounts.
-    pub fn can_manage_staff(&self) -> bool {
-        self.is_admin() || self.role() == "supervisor"
+    /// Whether the signed-in person holds `key` (see `permissions`). Admins hold
+    /// everything. With nobody signed in this answers as for a receptionist, the same
+    /// fallback `role()` makes.
+    pub fn has_perm(&self, key: &str) -> bool {
+        if self.is_admin() {
+            return true;
+        }
+        match self.session() {
+            Some(s) => s.permissions.contains(key),
+            None => permissions::role_defaults("staff").contains(key),
+        }
+    }
+
+    /// The signed-in person's permissions, for the UI.
+    pub fn permissions(&self) -> std::collections::HashSet<String> {
+        if self.is_admin() {
+            return permissions::all();
+        }
+        match self.session() {
+            Some(s) => s.permissions,
+            None => permissions::role_defaults("staff"),
+        }
     }
 }
 
@@ -80,6 +103,8 @@ pub mod license;
 pub mod member;
 pub mod member_group;
 pub mod notification;
+pub mod permissions;
+pub mod price_history;
 pub mod sms_outreach;
 pub mod pin;
 pub mod potential_customer;

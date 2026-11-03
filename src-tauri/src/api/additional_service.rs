@@ -43,6 +43,7 @@ pub async fn api_additional_service_create(
     svc: State<'_, ServiceContext>,
     input: CreateAdditionalServiceInput,
 ) -> Result<AdditionalServiceDto, ApiError> {
+    crate::api::error::require_perm(&svc, "services.create")?;
     let created = create_additional_service(&svc.repo, input)
         .await
         .map_err(ApiError::from)?;
@@ -64,6 +65,7 @@ pub async fn api_additional_service_update(
     id: i64,
     input: UpdateAdditionalServiceInput,
 ) -> Result<AdditionalServiceDto, ApiError> {
+    crate::api::error::require_perm(&svc, "services.edit")?;
     let before = get_additional_service(&svc.repo, id).await.ok();
     let updated = update_additional_service(&svc.repo, id, input)
         .await
@@ -101,6 +103,7 @@ pub async fn api_additional_service_delete(
     svc: State<'_, ServiceContext>,
     id: i64,
 ) -> Result<(), ApiError> {
+    crate::api::error::require_perm(&svc, "services.delete")?;
     let name = get_additional_service(&svc.repo, id).await.map(|d| d.name).unwrap_or_default();
     delete_additional_service(&svc.repo, id)
         .await
@@ -128,8 +131,9 @@ pub async fn api_member_subscription_create(
     svc: State<'_, ServiceContext>,
     input: CreateMemberSubscriptionInput,
 ) -> Result<MemberAdditionalSubscriptionDto, ApiError> {
+    crate::api::error::require_perm(&svc, "members.renew")?;
     let by = crate::api::subscription_change::signed_in_name(&svc);
-    let who = Authority { can_override: svc.can_manage_staff(), by: by.as_deref() };
+    let who = Authority { can_override: svc.has_perm("members.override"), by: by.as_deref() };
     let created = create_member_subscription(&svc.repo, input, who)
         .await
         .map_err(ApiError::from)?;
@@ -157,8 +161,9 @@ pub async fn api_member_subscription_renew(
     id: i64,
     input: RenewMemberSubscriptionInput,
 ) -> Result<MemberAdditionalSubscriptionDto, ApiError> {
+    crate::api::error::require_perm(&svc, "members.renew")?;
     let by = crate::api::subscription_change::signed_in_name(&svc);
-    let who = Authority { can_override: svc.can_manage_staff(), by: by.as_deref() };
+    let who = Authority { can_override: svc.has_perm("members.override"), by: by.as_deref() };
     let renewed = renew_member_subscription(&svc.repo, id, input, who)
         .await
         .map_err(ApiError::from)?;
@@ -187,7 +192,7 @@ pub async fn api_member_subscription_correct(
     id: i64,
     input: CorrectMemberSubscriptionInput,
 ) -> Result<MemberAdditionalSubscriptionDto, ApiError> {
-    super::error::require_staff_manager(&svc)?;
+    crate::api::error::require_perm(&svc, "members.override")?;
     let reason = input.reason.trim().to_string();
     let by = crate::api::subscription_change::signed_in_name(&svc);
     let corrected = crate::service::additional_service::correct_member_subscription(&svc.repo, id, input, by.as_deref())
@@ -218,6 +223,7 @@ pub async fn api_member_subscription_freeze(
     id: i64,
     input: FreezeMemberSubscriptionInput,
 ) -> Result<MemberAdditionalSubscriptionDto, ApiError> {
+    crate::api::error::require_perm(&svc, "members.freeze")?;
     let frozen = freeze_member_subscription(&svc.repo, id, input)
         .await
         .map_err(ApiError::from)?;
@@ -246,6 +252,7 @@ pub async fn api_member_subscription_unfreeze(
     svc: State<'_, ServiceContext>,
     id: i64,
 ) -> Result<MemberAdditionalSubscriptionDto, ApiError> {
+    crate::api::error::require_perm(&svc, "members.freeze")?;
     let unfrozen = unfreeze_member_subscription(&svc.repo, id)
         .await
         .map_err(ApiError::from)?;

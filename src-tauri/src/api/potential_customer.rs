@@ -43,6 +43,7 @@ pub async fn api_potential_customer_delete(
     svc: State<'_, ServiceContext>,
     id: i64,
 ) -> Result<(), ApiError> {
+    crate::api::error::require_perm(&svc, "prospects.delete")?;
     svc_pc::delete_potential_customer(&svc.repo, id).await.map_err(ApiError::from)
 }
 

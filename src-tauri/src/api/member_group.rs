@@ -86,6 +86,7 @@ pub async fn api_member_group_create(
     svc: State<'_, ServiceContext>,
     input: CreateGroupInput,
 ) -> Result<MemberGroupDto, ApiError> {
+    crate::api::error::require_perm(&svc, "groups.manage")?;
     let pending = !input.activate_now;
     let report = groups::create_group(&svc.repo, input)
         .await
@@ -108,6 +109,7 @@ pub async fn api_member_group_activate(
     group_id: i64,
     input: ActivateGroupInput,
 ) -> Result<MemberGroupDto, ApiError> {
+    crate::api::error::require_perm(&svc, "groups.manage")?;
     let report = groups::activate_group(&svc.repo, group_id, input)
         .await
         .map_err(ApiError::from)?;
@@ -123,6 +125,7 @@ pub async fn api_member_group_renew(
     group_id: i64,
     input: RenewGroupInput,
 ) -> Result<MemberGroupDto, ApiError> {
+    crate::api::error::require_perm(&svc, "groups.manage")?;
     let report = groups::renew_group(&svc.repo, group_id, input)
         .await
         .map_err(ApiError::from)?;
@@ -139,6 +142,7 @@ pub async fn api_member_group_assign_existing(
     svc: State<'_, ServiceContext>,
     input: AssignExistingInput,
 ) -> Result<MemberGroupDto, ApiError> {
+    crate::api::error::require_perm(&svc, "groups.manage")?;
     let report = groups::assign_existing(&svc.repo, input)
         .await
         .map_err(ApiError::from)?;
@@ -159,6 +163,7 @@ pub async fn api_member_group_update(
     group_id: i64,
     input: UpdateGroupInput,
 ) -> Result<MemberGroupDto, ApiError> {
+    crate::api::error::require_perm(&svc, "groups.manage")?;
     let before = groups::get_group(&svc.repo, group_id).await.ok();
     let g = groups::update_group(&svc.repo, group_id, input)
         .await
@@ -192,6 +197,7 @@ pub async fn api_member_group_remove_member(
     group_id: i64,
     member_id: i64,
 ) -> Result<MemberGroupDto, ApiError> {
+    crate::api::error::require_perm(&svc, "groups.manage")?;
     let g = groups::remove_member(&svc.repo, group_id, member_id)
         .await
         .map_err(ApiError::from)?;

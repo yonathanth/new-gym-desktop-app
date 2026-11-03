@@ -1,3 +1,4 @@
+import { useAuth } from "../AuthContext";
 import { useState, useMemo } from "react";
 import DiscountUsageModal from "./DiscountUsageModal";
 import type { DiscountDto } from "../api/tauri";
@@ -21,6 +22,7 @@ export default function DiscountDetailModal({
   onToggleStatus,
   onDelete,
 }: DiscountDetailModalProps) {
+  const { can } = useAuth();
   const { mode } = useCalendar();
   const calendar = useMemo(() => ({ calendar: mode as "gc" | "et" }), [mode]);
   const [copied, setCopied] = useState(false);
@@ -325,17 +327,20 @@ export default function DiscountDetailModal({
             background: "var(--c-141417)",
           }}
         >
-          <button
-            type="button"
-            className="button danger"
-            onClick={() => {
-              onClose();
-              onDelete(discount.id);
-            }}
-            style={{ fontSize: 12.5, padding: "6px 12px" }}
-          >
-            Delete Discount
-          </button>
+          {can("services.delete") && (
+            <button
+              type="button"
+              className="button danger"
+              onClick={() => {
+                onClose();
+                onDelete(discount.id);
+              }}
+              style={{ fontSize: 12.5, padding: "6px 12px" }}
+            >
+              Delete Discount
+            </button>
+          )}
+          {!can("services.delete") && <span />}
 
           <div style={{ display: "flex", gap: 8 }}>
             <button
@@ -346,36 +351,40 @@ export default function DiscountDetailModal({
             >
               Usage
             </button>
-            <button
-              type="button"
-              className="button ghost"
-              onClick={() => {
-                onToggleStatus(discount);
-                onClose();
-              }}
-              style={{ fontSize: 12.5, padding: "6px 12px" }}
-            >
-              {discount.is_active ? "Pause Promotion" : "Enable Promotion"}
-            </button>
+            {can("services.edit") && (
+              <button
+                type="button"
+                className="button ghost"
+                onClick={() => {
+                  onToggleStatus(discount);
+                  onClose();
+                }}
+                style={{ fontSize: 12.5, padding: "6px 12px" }}
+              >
+                {discount.is_active ? "Pause Promotion" : "Enable Promotion"}
+              </button>
+            )}
 
-            <button
-              type="button"
-              className="button"
-              onClick={() => {
-                onClose();
-                onEdit(discount);
-              }}
-              style={{
-                fontSize: 12.5,
-                padding: "6px 14px",
-                background: "var(--c-ffffff)",
-                color: "var(--c-000000)",
-                fontWeight: 600,
-                border: "none",
-              }}
-            >
-              Edit Discount
-            </button>
+            {can("services.edit") && (
+              <button
+                type="button"
+                className="button"
+                onClick={() => {
+                  onClose();
+                  onEdit(discount);
+                }}
+                style={{
+                  fontSize: 12.5,
+                  padding: "6px 14px",
+                  background: "var(--c-ffffff)",
+                  color: "var(--c-000000)",
+                  fontWeight: 600,
+                  border: "none",
+                }}
+              >
+                Edit Discount
+              </button>
+            )}
           </div>
         </div>
       </div>

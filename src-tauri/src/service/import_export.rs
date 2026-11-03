@@ -62,7 +62,16 @@ pub const BUNDLE_VERSION: u8 = 2;
 ///   they would write stale state to the door.
 /// `sync_deletion` and `sync_event` belong to this computer's link with the website: a
 /// restored computer must not replay the old one's deletions or notifications.
-pub const EXCLUDED_TABLES: &[&str] = &["_sqlx_migrations", "device_command", "sync_deletion", "sync_event"];
+pub const EXCLUDED_TABLES: &[&str] = &[
+    "_sqlx_migrations",
+    // Who is signed in on this computer, and the restore's own switch (0072): state of
+    // the running app, not gym data.
+    "current_actor",
+    "device_command",
+    "history_pause",
+    "sync_deletion",
+    "sync_event",
+];
 
 /// Every table a version 2 backup carries, read from the database itself.
 pub async fn backup_tables(pool: &sqlx::SqlitePool) -> Result<Vec<String>, ImportExportError> {
@@ -201,6 +210,8 @@ async fn import_v2(repo_ctx: &RepositoryContext, bundle: ExportBundleV1) -> Resu
     let mut tx = repo_ctx.pool.begin().await?;
     ensure_empty(&mut tx).await?;
     sqlx::query("PRAGMA defer_foreign_keys = ON").execute(&mut *tx).await?;
+    // The restored rows bring their own history; keep the history triggers quiet.
+    sqlx::query("INSERT OR IGNORE INTO history_pause (id) VALUES (1)").execute(&mut *tx).await?;
 
     for name in here.iter().filter(|n| tables.contains_key(*n)) {
         sqlx::query(&format!("DELETE FROM \"{}\"", name)).execute(&mut *tx).await?;
@@ -230,6 +241,8 @@ async fn import_v2(repo_ctx: &RepositoryContext, bundle: ExportBundleV1) -> Resu
     verify_restored(&mut tx, &tables).await?;
     // Restoring re-inserts every payment; those are history, not news for the website.
     sqlx::query("DELETE FROM sync_event").execute(&mut *tx).await?;
+    seed_missing_price_history(&mut tx).await?;
+    sqlx::query("DELETE FROM history_pause").execute(&mut *tx).await?;
 
     tx.commit().await?;
     Ok(())
@@ -290,6 +303,7 @@ async fn import_v1(repo_ctx: &RepositoryContext, bundle: ExportBundleV1) -> Resu
 
     // Only allow import when DB is empty (no services and no members)
     ensure_empty(&mut tx).await?;
+    sqlx::query("INSERT OR IGNORE INTO history_pause (id) VALUES (1)").execute(&mut *tx).await?;
 
     // If bundle contains financial data, clear financial tables so bundle is source of truth
     if bundle_has_financial_data(&bundle) {
@@ -654,12 +668,34 @@ async fn import_v1(repo_ctx: &RepositoryContext, bundle: ExportBundleV1) -> Resu
 
     // Restoring re-inserts every payment; those are history, not news for the website.
     sqlx::query("DELETE FROM sync_event").execute(&mut *tx).await?;
+    seed_missing_price_history(&mut tx).await?;
+    sqlx::query("DELETE FROM history_pause").execute(&mut *tx).await?;
 
     tx.commit().await?;
     Ok(())
 }
 
 
+
+/// A backup from before price history existed restores items with no history; give
+/// each its current price, as migration 0073 did, so its history starts somewhere.
+async fn seed_missing_price_history(tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>) -> Result<(), sqlx::Error> {
+    for (item_type, table) in [
+        ("service", "service"),
+        ("additional_service", "additional_service"),
+        ("additional_service_variant", "additional_service_variant"),
+        ("usage_service", "usage_service"),
+    ] {
+        sqlx::query(&format!(
+            "INSERT INTO price_history (item_type, item_id, price, valid_from)              SELECT '{t}', id, price, NULL FROM {table}               WHERE id NOT IN (SELECT item_id FROM price_history WHERE item_type = '{t}')",
+            t = item_type,
+            table = table
+        ))
+        .execute(&mut **tx)
+        .await?;
+    }
+    Ok(())
+}
 
 /// Reads one table into plain JSON rows, keyed by column name.
 ///

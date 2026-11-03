@@ -46,6 +46,7 @@ pub async fn api_sms_config_update(
     svc: State<'_, ServiceContext>,
     payload: SmsConfigUpdatePayload,
 ) -> Result<(), ApiError> {
+    crate::api::error::require_perm(&svc, "settings.manage")?;
     let SmsConfigUpdatePayload {
         token,
         sender_name,
@@ -91,6 +92,7 @@ pub async fn api_sms_send_single(
     message: String,
     member_id: Option<i64>,
 ) -> Result<SmsMessageRecord, ApiError> {
+    crate::api::error::require_perm(&svc, "sms.send")?;
     let sent = sms_send_single(&svc.repo, phone.clone(), message, member_id)
         .await
         .map_err(ApiError::from)?;
@@ -115,6 +117,7 @@ pub async fn api_sms_send_bulk(
     message: String,
     campaign: Option<String>,
 ) -> Result<(Option<String>, usize), ApiError> {
+    crate::api::error::require_perm(&svc, "sms.bulk")?;
     sms_send_bulk(&svc.repo, phones, message, campaign)
         .await
         .map_err(ApiError::from)
@@ -126,6 +129,7 @@ pub async fn api_sms_send_personalized(
     recipients: Vec<PersonalizedRecipient>,
     campaign: Option<String>,
 ) -> Result<(Option<String>, usize), ApiError> {
+    crate::api::error::require_perm(&svc, "sms.bulk")?;
     sms_send_personalized(&svc.repo, recipients, campaign)
         .await
         .map_err(ApiError::from)
@@ -143,6 +147,7 @@ pub async fn api_sms_history(
     limit: Option<i64>,
     offset: Option<i64>,
 ) -> Result<(Vec<SmsHistoryItem>, i64), ApiError> {
+    crate::api::error::require_perm(&svc, "sms.history.view")?;
     let limit = limit.unwrap_or(100).clamp(1, 500);
     let offset = offset.unwrap_or(0).max(0);
     sms_history(&svc.repo, days, limit, offset)
@@ -155,6 +160,7 @@ pub async fn api_sms_renewal_candidates(
     svc: State<'_, ServiceContext>,
     reminder_days: Option<Vec<i64>>,
 ) -> Result<Vec<RenewalCandidateDto>, ApiError> {
+    crate::api::error::require_perm(&svc, "sms.bulk")?;
     sms_renewal_candidates(&svc.repo, reminder_days)
         .await
         .map_err(ApiError::from)
@@ -165,6 +171,7 @@ pub async fn api_sms_send_renewal_to_members(
     svc: State<'_, ServiceContext>,
     member_ids: Vec<i64>,
 ) -> Result<(usize, usize), ApiError> {
+    crate::api::error::require_perm(&svc, "sms.bulk")?;
     sms_send_renewal_to_members(&svc.repo, member_ids)
         .await
         .map_err(ApiError::from)
@@ -221,6 +228,7 @@ pub async fn api_sms_outreach_config_update(
     svc: State<'_, ServiceContext>,
     input: sms_outreach::OutreachConfigInput,
 ) -> Result<(), ApiError> {
+    crate::api::error::require_perm(&svc, "settings.manage")?;
     let summary = format!(
         "SMS to absent members {} (days {:?}); to inactive members {} ({}, {})",
         if input.absence_enabled { "on" } else { "off" },
@@ -261,6 +269,7 @@ pub async fn api_sms_outreach_candidates(
     min_days: Option<i64>,
     max_days: Option<i64>,
 ) -> Result<Vec<sms_outreach::OutreachCandidate>, ApiError> {
+    crate::api::error::require_perm(&svc, "sms.bulk")?;
     let list = match kind.as_str() {
         sms_outreach::KIND_ABSENT => {
             sms_outreach::absent_candidates(&svc.repo.pool, &days.unwrap_or_default()).await
@@ -285,6 +294,7 @@ pub async fn api_sms_outreach_send(
     max_days: Option<i64>,
     template: Option<String>,
 ) -> Result<(usize, usize), ApiError> {
+    crate::api::error::require_perm(&svc, "sms.bulk")?;
     let list = api_sms_outreach_candidates(svc.clone(), kind.clone(), days, min_days, max_days).await?;
     let chosen: Vec<_> = list.into_iter().filter(|c| member_ids.contains(&c.id)).collect();
     let (sent, failed) =

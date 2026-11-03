@@ -1,3 +1,4 @@
+import { useAuth } from "../AuthContext";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   memberGroupList,
@@ -34,6 +35,8 @@ const STATUS_TONE: Record<string, Tone> = {
 
 /** Groups of members who registered on a group plan together. */
 export default function GroupsPage({ focusGroupId }: { focusGroupId?: number }) {
+  const { can } = useAuth();
+  const canGroups = can("groups.manage");
   const { mode } = useCalendar();
   // Open to every role while a manager has it switched on in Settings.
   const [assignEnabled, setAssignEnabled] = useState(false);
@@ -84,7 +87,7 @@ export default function GroupsPage({ focusGroupId }: { focusGroupId?: number }) 
         }
         right={
           <>
-            {assignEnabled && (
+            {canGroups && assignEnabled && (
               <button
                 className="button ghost"
                 onClick={() => setStart({ mode: "assign" })}
@@ -94,9 +97,11 @@ export default function GroupsPage({ focusGroupId }: { focusGroupId?: number }) 
                 Group existing members
               </button>
             )}
-            <button className="button" onClick={() => setStart({ mode: "create" })} style={{ fontSize: 13, padding: "8px 16px", fontWeight: 600 }}>
-              Register group
-            </button>
+            {canGroups && (
+              <button className="button" onClick={() => setStart({ mode: "create" })} style={{ fontSize: 13, padding: "8px 16px", fontWeight: 600 }}>
+                Register group
+              </button>
+            )}
           </>
         }
       />
@@ -209,6 +214,8 @@ function GroupCard({
   onChanged: (g: MemberGroupDto) => void;
   onError: (m: string) => void;
 }) {
+  const { can } = useAuth();
+  const canGroups = can("groups.manage");
   const ref = useRef<HTMLDivElement>(null);
   const [showPast, setShowPast] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState<number | null>(null);
@@ -273,10 +280,12 @@ function GroupCard({
           </div>
         </div>
         <div style={{ display: "flex", gap: 8 }}>
-          <button className="button ghost" onClick={onEdit} style={{ fontSize: 12, padding: "6px 12px" }}>
-            Edit
-          </button>
-          {pending ? (
+          {canGroups && (
+            <button className="button ghost" onClick={onEdit} style={{ fontSize: 12, padding: "6px 12px" }}>
+              Edit
+            </button>
+          )}
+          {!canGroups ? null : pending ? (
             <button className="button" onClick={onActivate} style={{ fontSize: 12, padding: "6px 12px", fontWeight: 600 }}>
               Activate group
             </button>
@@ -338,7 +347,7 @@ function GroupCard({
                   Keep
                 </button>
               </span>
-            ) : (
+            ) : canGroups ? (
               <button
                 className="button ghost"
                 onClick={() => setConfirmRemove(m.member_id)}
@@ -347,7 +356,7 @@ function GroupCard({
               >
                 Remove
               </button>
-            )}
+            ) : null}
             </span>
           </div>
         ))}

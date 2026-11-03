@@ -99,7 +99,9 @@ function Actions({ children }: { children: ReactNode }) {
 const small = { fontSize: 12, padding: "5px 10px" };
 
 export default function InventoryPage() {
-  const { currentUser, canManageStaff, isManager: isAdmin } = useAuth();
+  const { currentUser, canManageStaff, isManager: isAdmin, can } = useAuth();
+  // Sales carry money: their own permission, not just the stock-room role.
+  const canSales = can("inventory.sales.view");
   const me = currentUser?.id ?? 0;
   const manager = canManageStaff;
   const [tab, setTab] = useState<Tab>("mine");
@@ -229,14 +231,14 @@ export default function InventoryPage() {
       { id: "store", label: "Store" },
     ];
     if (manager) list.push({ id: "staff", label: "With staff" });
+    list.push({ id: "handovers", label: "Hand-overs", count: pendingAll.length || undefined });
+    if (canSales) list.push({ id: "sales", label: "Sales" });
     list.push(
-      { id: "handovers", label: "Hand-overs", count: pendingAll.length || undefined },
-      { id: "sales", label: "Sales" },
       { id: "assets", label: "Assets" },
       { id: "history", label: "History" },
     );
     return list;
-  }, [manager, waitingForMe.length, pendingAll.length]);
+  }, [manager, canSales, waitingForMe.length, pendingAll.length]);
 
   const headerActions = manager && (
     <>

@@ -29,11 +29,77 @@ impl From<FinancialError> for ApiError {
     }
 }
 
+/// How much of the ledger the signed-in person may see.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum FinanceScope {
+    /// Any dates, with totals.
+    Range,
+    /// Today only, everyone's entries, with totals.
+    Today,
+    /// Today only, the entries they recorded themselves, no totals.
+    OwnToday,
+}
+
+fn finance_scope(svc: &ServiceContext) -> Result<FinanceScope, ApiError> {
+    if svc.has_perm("finance.view.range") {
+        Ok(FinanceScope::Range)
+    } else if svc.has_perm("finance.view.today") {
+        Ok(FinanceScope::Today)
+    } else if svc.has_perm("finance.view.own_today") {
+        Ok(FinanceScope::OwnToday)
+    } else {
+        Err(ApiError::Unauthorized(
+            "Your account doesn't have permission to see finance records".to_string(),
+        ))
+    }
+}
+
+/// Today on this computer's clock, as the UTC instants the ledger stores. The screen
+/// works in local days, so "today" has to mean the same thing here.
+fn local_today_utc() -> (DateTime<Utc>, DateTime<Utc>) {
+    use chrono::{Local, TimeZone};
+    let today = Local::now().date_naive();
+    let start = today.and_hms_opt(0, 0, 0).expect("midnight exists");
+    let end = today.and_hms_milli_opt(23, 59, 59, 999).expect("end of day exists");
+    let to_utc = |naive: chrono::NaiveDateTime| {
+        Local
+            .from_local_datetime(&naive)
+            .earliest()
+            .map(|d| d.with_timezone(&Utc))
+            .unwrap_or_else(|| Utc.from_utc_datetime(&naive))
+    };
+    (to_utc(start), to_utc(end))
+}
+
+/// Narrows a ledger query to what `scope` allows: whatever dates were asked for are
+/// kept only inside today, and an own-entries scope only sees its own rows.
+fn clamp_to_scope(svc: &ServiceContext, scope: FinanceScope, params: &mut TransactionListParams) {
+    if scope == FinanceScope::Range {
+        return;
+    }
+    let (day_start, day_end) = local_today_utc();
+    params.start_date = Some(params.start_date.map_or(day_start, |d| d.max(day_start)));
+    params.end_date = Some(params.end_date.map_or(day_end, |d| d.min(day_end)));
+    if scope == FinanceScope::OwnToday {
+        // No session means nobody's entries; -1 matches no account.
+        params.recorded_by_user_id = Some(svc.session().map(|s| s.user_id).unwrap_or(-1));
+    }
+}
+
 #[tauri::command]
 pub async fn api_transaction_create(
     svc: State<'_, ServiceContext>,
     input: CreateTransactionInput,
 ) -> Result<TransactionDto, ApiError> {
+    // Payments taken at renewal or registration are booked by those flows, not here;
+    // this is the Finance page's hand-entry and the return (reversal) of an entry.
+    if input.reference_transaction_id.is_some() {
+        super::error::require_perm(&svc, "finance.reverse")?;
+    } else if input.transaction_type == "expense" {
+        super::error::require_perm(&svc, "finance.expense.create")?;
+    } else {
+        super::error::require_perm(&svc, "finance.income.create")?;
+    }
     let created = create_transaction(&svc.repo, input)
         .await
         .map_err(ApiError::from)?;
@@ -57,6 +123,9 @@ pub async fn api_transaction_get(
     svc: State<'_, ServiceContext>,
     id: i64,
 ) -> Result<TransactionDto, ApiError> {
+    if !svc.has_perm("members.payments.view") {
+        finance_scope(&svc)?;
+    }
     get_transaction(&svc.repo, id)
         .await
         .map_err(ApiError::from)
@@ -68,6 +137,10 @@ pub async fn api_transaction_returns(
     svc: State<'_, ServiceContext>,
     id: i64,
 ) -> Result<Vec<TransactionDto>, ApiError> {
+    // Member payment history shows the reversals of each payment too.
+    if !svc.has_perm("members.payments.view") {
+        finance_scope(&svc)?;
+    }
     crate::service::financial::list_returns_for(&svc.repo, id)
         .await
         .map_err(ApiError::from)
@@ -76,8 +149,16 @@ pub async fn api_transaction_returns(
 #[tauri::command]
 pub async fn api_transaction_list(
     svc: State<'_, ServiceContext>,
-    params: TransactionListParams,
+    mut params: TransactionListParams,
 ) -> Result<Vec<TransactionDto>, ApiError> {
+    // Never trust a caller-supplied "recorded by"; only the scope below sets it.
+    params.recorded_by_user_id = None;
+    // One member's payment history is its own permission (member screens use it).
+    let member_history = params.member_id.is_some() && svc.has_perm("members.payments.view");
+    if !member_history {
+        let scope = finance_scope(&svc)?;
+        clamp_to_scope(&svc, scope, &mut params);
+    }
     list_transactions(&svc.repo, params)
         .await
         .map_err(ApiError::from)
@@ -89,6 +170,7 @@ pub async fn api_transaction_update(
     id: i64,
     input: UpdateTransactionInput,
 ) -> Result<TransactionDto, ApiError> {
+    crate::api::error::require_perm(&svc, "finance.edit")?;
     let before = get_transaction(&svc.repo, id).await.ok();
     let updated = update_transaction(&svc.repo, id, input)
         .await
@@ -118,6 +200,7 @@ pub async fn api_transaction_delete(
     svc: State<'_, ServiceContext>,
     id: i64,
 ) -> Result<(), ApiError> {
+    crate::api::error::require_perm(&svc, "finance.delete")?;
     let before = get_transaction(&svc.repo, id).await.ok();
     delete_transaction(&svc.repo, id)
         .await
@@ -155,6 +238,7 @@ pub async fn api_payment_method_create(
     svc: State<'_, ServiceContext>,
     input: CreatePaymentMethodInput,
 ) -> Result<PaymentMethodDto, ApiError> {
+    crate::api::error::require_perm(&svc, "finance.settings")?;
     create_payment_method(&svc.repo, input)
         .await
         .map_err(ApiError::from)
@@ -166,6 +250,7 @@ pub async fn api_payment_method_update(
     id: i64,
     input: UpdatePaymentMethodInput,
 ) -> Result<PaymentMethodDto, ApiError> {
+    crate::api::error::require_perm(&svc, "finance.settings")?;
     update_payment_method(&svc.repo, id, input)
         .await
         .map_err(ApiError::from)
@@ -176,6 +261,7 @@ pub async fn api_payment_method_delete(
     svc: State<'_, ServiceContext>,
     id: i64,
 ) -> Result<(), ApiError> {
+    crate::api::error::require_perm(&svc, "finance.settings")?;
     delete_payment_method(&svc.repo, id)
         .await
         .map_err(ApiError::from)
@@ -196,6 +282,7 @@ pub async fn api_income_category_create(
     svc: State<'_, ServiceContext>,
     input: CreateIncomeCategoryInput,
 ) -> Result<IncomeCategoryDto, ApiError> {
+    crate::api::error::require_perm(&svc, "finance.settings")?;
     create_income_category(&svc.repo, input)
         .await
         .map_err(ApiError::from)
@@ -207,6 +294,7 @@ pub async fn api_income_category_update(
     id: i64,
     input: UpdateIncomeCategoryInput,
 ) -> Result<IncomeCategoryDto, ApiError> {
+    crate::api::error::require_perm(&svc, "finance.settings")?;
     update_income_category(&svc.repo, id, input)
         .await
         .map_err(ApiError::from)
@@ -217,6 +305,7 @@ pub async fn api_income_category_delete(
     svc: State<'_, ServiceContext>,
     id: i64,
 ) -> Result<(), ApiError> {
+    crate::api::error::require_perm(&svc, "finance.settings")?;
     delete_income_category(&svc.repo, id)
         .await
         .map_err(ApiError::from)
@@ -237,6 +326,7 @@ pub async fn api_expense_category_create(
     svc: State<'_, ServiceContext>,
     input: CreateExpenseCategoryInput,
 ) -> Result<ExpenseCategoryDto, ApiError> {
+    crate::api::error::require_perm(&svc, "finance.settings")?;
     create_expense_category(&svc.repo, input)
         .await
         .map_err(ApiError::from)
@@ -248,6 +338,7 @@ pub async fn api_expense_category_update(
     id: i64,
     input: UpdateExpenseCategoryInput,
 ) -> Result<ExpenseCategoryDto, ApiError> {
+    crate::api::error::require_perm(&svc, "finance.settings")?;
     update_expense_category(&svc.repo, id, input)
         .await
         .map_err(ApiError::from)
@@ -258,6 +349,7 @@ pub async fn api_expense_category_delete(
     svc: State<'_, ServiceContext>,
     id: i64,
 ) -> Result<(), ApiError> {
+    crate::api::error::require_perm(&svc, "finance.settings")?;
     delete_expense_category(&svc.repo, id)
         .await
         .map_err(ApiError::from)
@@ -269,6 +361,7 @@ pub async fn api_financial_revenue_summary(
     start_date: DateTime<Utc>,
     end_date: DateTime<Utc>,
 ) -> Result<RevenueSummaryDto, ApiError> {
+    crate::api::error::require_perm(&svc, "finance.view.range")?;
     get_revenue_summary(&svc.repo, start_date, end_date)
         .await
         .map_err(ApiError::from)
@@ -294,8 +387,17 @@ pub async fn api_financial_payment_status(
 #[tauri::command]
 pub async fn api_transaction_summary(
     svc: State<'_, ServiceContext>,
-    params: TransactionListParams,
+    mut params: TransactionListParams,
 ) -> Result<Vec<crate::repository::financial::TransactionSummaryGroup>, ApiError> {
+    // Totals are business figures: today's for whoever may see all of today, any
+    // range only with the range permission. Own-entries-only gets none.
+    let scope = finance_scope(&svc)?;
+    if scope == FinanceScope::OwnToday {
+        return Err(ApiError::Unauthorized(
+            "Your account doesn't have permission to see finance totals".to_string(),
+        ));
+    }
+    clamp_to_scope(&svc, scope, &mut params);
     crate::repository::financial::summarize_transactions(
         &svc.repo.pool,
         params.transaction_type.as_deref(),

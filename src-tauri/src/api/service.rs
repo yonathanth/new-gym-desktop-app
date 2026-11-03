@@ -17,6 +17,7 @@ pub async fn api_service_create(
     svc: State<'_, ServiceContext>,
     input: CreateServiceInput,
 ) -> Result<ServiceDto, ApiError> {
+    crate::api::error::require_perm(&svc, "services.create")?;
     let created = create_service(&svc.repo, input)
         .await
         .map_err(ApiError::from)?;
@@ -59,6 +60,7 @@ pub async fn api_service_update(
     id: i64,
     input: UpdateServiceInput,
 ) -> Result<ServiceDto, ApiError> {
+    crate::api::error::require_perm(&svc, "services.edit")?;
     let before = crate::repository::service::get_service_by_id(&svc.repo.pool, id)
         .await
         .ok();
@@ -107,6 +109,7 @@ pub async fn api_service_delete(
     svc: State<'_, ServiceContext>,
     id: i64,
 ) -> Result<u64, ApiError> {
+    crate::api::error::require_perm(&svc, "services.delete")?;
     let before = crate::repository::service::get_service_by_id(&svc.repo.pool, id)
         .await
         .ok();
@@ -136,3 +139,20 @@ pub async fn api_service_category_counts(
 }
 
 
+
+/// What a plan, add-on (with its variants) or drop-in type has cost over time.
+/// `item_type` is "service", "additional_service" or "usage_service".
+#[tauri::command]
+pub async fn api_price_history(
+    svc: State<'_, ServiceContext>,
+    item_type: String,
+    item_id: i64,
+) -> Result<Vec<crate::service::price_history::PriceHistoryRow>, ApiError> {
+    crate::api::error::require_perm(&svc, "services.view")?;
+    if !crate::service::price_history::ITEM_TYPES.contains(&item_type.as_str()) {
+        return Err(ApiError::Validation(format!("Unknown item type '{}'", item_type)));
+    }
+    crate::service::price_history::for_item(&svc.repo.pool, &item_type, item_id)
+        .await
+        .map_err(|e| ApiError::Database(e.to_string()))
+}

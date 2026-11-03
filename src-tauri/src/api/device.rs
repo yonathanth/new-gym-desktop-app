@@ -28,6 +28,7 @@ pub async fn api_device_config_update(
     push_server_port: Option<i64>,
     unlock_duration_ms: Option<i64>,
 ) -> Result<DeviceConfig, ApiError> {
+    crate::api::error::require_perm(&svc, "devices.configure")?;
     let before = get_device_config(&svc.repo).await.ok();
     let saved = update_device_config(
         &svc.repo,

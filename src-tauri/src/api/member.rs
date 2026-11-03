@@ -39,6 +39,7 @@ pub async fn api_member_create(
     svc: State<'_, ServiceContext>,
     input: CreateMemberInput,
 ) -> Result<MemberDto, ApiError> {
+    crate::api::error::require_perm(&svc, "members.create")?;
     let created = create_member(&svc.repo, Some(&app), input)
         .await
         .map_err(ApiError::from)?;
@@ -95,6 +96,7 @@ pub async fn api_member_list(
 pub async fn api_member_counts(
     svc: State<'_, ServiceContext>,
 ) -> Result<MemberCountsDto, ApiError> {
+    crate::api::error::require_perm(&svc, "members.stats.view")?;
     get_member_counts(&svc.repo).await.map_err(ApiError::from)
 }
 
@@ -113,6 +115,7 @@ pub async fn api_member_update(
     id: i64,
     mut input: UpdateMemberInput,
 ) -> Result<MemberDto, ApiError> {
+    crate::api::error::require_perm(&svc, "members.edit")?;
     // Read first so the entry can say what moved. A start date shifted back a month
     // is the change that matters here, and it looks identical to a fixed spelling
     // unless the old value is captured before it is gone.
@@ -142,7 +145,7 @@ pub async fn api_member_update(
             || input.subscription_start_date.is_some()
             || input.subscription_used_count.is_some();
         if period_changed {
-            if !svc.can_manage_staff() {
+            if !svc.has_perm("members.override") {
                 return Err(ApiError::Unauthorized(
                     "Only an admin or supervisor can change a member's plan, start date or visit count. \
                      To extend a membership, use Renew early."
@@ -220,6 +223,7 @@ pub async fn api_member_delete(
     svc: State<'_, ServiceContext>,
     id: i64,
 ) -> Result<u64, ApiError> {
+    crate::api::error::require_perm(&svc, "members.delete")?;
     let before = get_member_by_id(&svc.repo, id).await.ok();
     let affected = delete_member(&svc.repo, id).await.map_err(ApiError::from)?;
     if affected > 0 {

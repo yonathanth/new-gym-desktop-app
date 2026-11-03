@@ -40,6 +40,7 @@ pub async fn api_finance_cut_create(
     svc: State<'_, ServiceContext>,
     input: CreateFinanceCutInput,
 ) -> Result<FinanceCutDto, ApiError> {
+    crate::api::error::require_perm(&svc, "finance.settings")?;
     service::create_cut(&svc.repo, input)
         .await
         .map_err(ApiError::from)
@@ -51,6 +52,7 @@ pub async fn api_finance_cut_update(
     id: i64,
     input: UpdateFinanceCutInput,
 ) -> Result<FinanceCutDto, ApiError> {
+    crate::api::error::require_perm(&svc, "finance.settings")?;
     service::update_cut(&svc.repo, id, input)
         .await
         .map_err(ApiError::from)
@@ -61,6 +63,7 @@ pub async fn api_finance_cut_toggle_active(
     svc: State<'_, ServiceContext>,
     id: i64,
 ) -> Result<bool, ApiError> {
+    crate::api::error::require_perm(&svc, "finance.settings")?;
     service::toggle_cut_active(&svc.repo, id)
         .await
         .map_err(ApiError::from)
@@ -71,6 +74,7 @@ pub async fn api_finance_cut_delete(
     svc: State<'_, ServiceContext>,
     id: i64,
 ) -> Result<(), ApiError> {
+    crate::api::error::require_perm(&svc, "finance.settings")?;
     service::delete_cut(&svc.repo, id)
         .await
         .map_err(ApiError::from)

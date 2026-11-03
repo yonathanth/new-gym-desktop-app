@@ -1,4 +1,5 @@
 import PlanChangePolicyCard from "../components/PlanChangePolicyCard";
+import UserPermissionsModal from "../components/UserPermissionsModal";
 import SettingToggleCard from "../components/SettingToggleCard";
 import { clockCheck, clockCheckSetEnabled, settingsUpdateGroupAssign, settingsUpdateRelink } from "../api/tauri";
 import { useCallback, useEffect, useState } from "react";
@@ -97,7 +98,8 @@ const ROLE_COLOUR: Record<string, string> = {
 
 export default function SettingsPage({ initialTab }: { initialTab?: SettingsTab }) {
   const { mode, setMode, loading: calendarLoading } = useCalendar();
-  const { currentUser, isManager, canManageStaff, setCurrentUser } = useAuth();
+  const { currentUser, isManager, can, setCurrentUser } = useAuth();
+  const canManageStaff = can("users.manage");
 
   // Active Tab
   const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab || "general");
@@ -129,6 +131,7 @@ export default function SettingsPage({ initialTab }: { initialTab?: SettingsTab 
   const [deletingUser, setDeletingUser] = useState<UserDto | null>(null);
   const [deleteModalError, setDeleteModalError] = useState<string | null>(null);
   const [deleteSaving, setDeleteSaving] = useState<boolean>(false);
+  const [permissionsUser, setPermissionsUser] = useState<UserDto | null>(null);
 
   const loadUsers = useCallback(async () => {
     if (!canManageStaff) return;
@@ -165,16 +168,23 @@ export default function SettingsPage({ initialTab }: { initialTab?: SettingsTab 
     }
   }, [activeTab, currentUser, canManageStaff, loadUsers]);
 
+  // Tabs follow the permissions their changes need; the backend refuses the changes
+  // themselves too. General and Account stay for everyone (Account holds your own PIN).
   const tabs: TabItem[] = [
     { id: "general", label: "General" },
-    { id: "finance", label: "Finance" },
-    { id: "sms", label: "SMS & Messaging" },
-    { id: "sync", label: "Cloud Sync" },
-    { id: "device", label: "Access Device" },
+    can("finance.settings") || can("finance.reset") ? { id: "finance", label: "Finance" } : null,
+    can("settings.manage") ? { id: "sms", label: "SMS & Messaging" } : null,
+    can("settings.sync") ? { id: "sync", label: "Cloud Sync" } : null,
+    can("devices.configure") || can("devices.queue.manage") ? { id: "device", label: "Access Device" } : null,
     { id: "account", label: canManageStaff ? "Accounts" : "Account" },
-    { id: "security", label: "License & System" },
-    { id: "health_metrics", label: "Health Standards" },
-  ];
+    isManager ? { id: "security", label: "License & System" } : null,
+    can("settings.manage") ? { id: "health_metrics", label: "Health Standards" } : null,
+  ].filter((t): t is TabItem => t !== null);
+
+  useEffect(() => {
+    if (!tabs.some((t) => t.id === activeTab)) setActiveTab("general");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab, tabs.length]);
 
   // License & System info
   const [installCode, setInstallCode] = useState<string>("");
@@ -2296,6 +2306,15 @@ export default function SettingsPage({ initialTab }: { initialTab?: SettingsTab 
                                   >
                                     Edit / Reset PIN
                                   </button>
+                                  {isManager && u.role !== "admin" && (
+                                    <button
+                                      className="button ghost"
+                                      onClick={() => setPermissionsUser(u)}
+                                      style={{ fontSize: 12, padding: "4px 10px" }}
+                                    >
+                                      Permissions
+                                    </button>
+                                  )}
                                   {!isSelf && !isDefaultAdmin(u.username) && (
                                     <button
                                       className="button ghost"
@@ -2315,6 +2334,14 @@ export default function SettingsPage({ initialTab }: { initialTab?: SettingsTab 
                   </table>
                 </div>
               </div>
+            )}
+
+            {permissionsUser && (
+              <UserPermissionsModal
+                user={permissionsUser}
+                onClose={() => setPermissionsUser(null)}
+                onSaved={() => showToast(`Permissions saved for ${permissionsUser.username}`)}
+              />
             )}
 
             {/* Add / Edit User Modal */}

@@ -1,6 +1,6 @@
 use tauri::State;
 
-use super::error::{require_staff_manager, ApiError};
+use super::error::ApiError;
 use crate::repository::subscription_change as repo;
 use crate::service::audit;
 use crate::service::renewal::{self, QueuedPlanDto, RenewAheadInput};
@@ -18,6 +18,7 @@ pub async fn api_member_renew_ahead(
     member_id: i64,
     input: RenewAheadInput,
 ) -> Result<QueuedPlanDto, ApiError> {
+    crate::api::error::require_perm(&svc, "members.renew")?;
     let by = signed_in_name(&svc);
     let queued = renewal::renew_ahead(&svc.repo, member_id, input, by.as_deref())
         .await
@@ -60,7 +61,7 @@ pub async fn api_member_cancel_renewal(
     member_id: i64,
     reason: String,
 ) -> Result<(), ApiError> {
-    require_staff_manager(&svc)?;
+    crate::api::error::require_perm(&svc, "members.override")?;
     let by = signed_in_name(&svc);
     renewal::cancel_renewal(&svc.repo, member_id, &reason, by.as_deref())
         .await
@@ -156,6 +157,7 @@ pub async fn api_member_change_plan(
     member_id: i64,
     input: crate::service::plan_change::ChangePlanInput,
 ) -> Result<crate::repository::plan_change::PlanChangeRecord, ApiError> {
+    crate::api::error::require_perm(&svc, "members.override")?;
     let by = signed_in_name(&svc);
     let r = crate::service::plan_change::change_plan(&svc.repo, member_id, input, by.as_deref())
         .await

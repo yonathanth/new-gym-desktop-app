@@ -43,7 +43,8 @@ const DAY = 86_400_000;
 export default function RenewAheadModal({ memberId, groupName, onClose, onDone }: Props) {
   const { mode } = useCalendar();
   const calendar = useMemo(() => ({ calendar: mode as "gc" | "et" }), [mode]);
-  const { canManageStaff } = useAuth();
+  const { can } = useAuth();
+  const canManageStaff = can("members.override");
   const fieldsConfig = useMemo(() => getMemberFieldsConfig(), []);
 
   const [member, setMember] = useState<MemberDto | null>(null);

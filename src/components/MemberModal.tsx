@@ -115,7 +115,8 @@ export default function MemberModal({
   const { terminalSelected } = useActiveAccessDevice();
   // The plan, start date and visit count decide how many days a member has paid for;
   // only an admin or supervisor may change them on an existing member.
-  const { canManageStaff } = useAuth();
+  const { can } = useAuth();
+  const canManageStaff = can("members.override");
   const lockPeriod = !!initial && !canManageStaff;
   // Registration happens first, enrolment second. The device user record needs the
   // member id, and credentials are then registered one at a time under the

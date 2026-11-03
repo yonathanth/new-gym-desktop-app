@@ -2,8 +2,8 @@ use tauri::State;
 use crate::service::user as user_svc;
 use crate::service::ServiceContext;
 use super::error::ApiError;
-use super::error::{require_root, require_staff_manager};
-use crate::service::audit;
+use super::error::{require_admin, require_perm, require_root};
+use crate::service::{audit, permissions};
 
 impl From<user_svc::UserError> for ApiError {
     fn from(e: user_svc::UserError) -> Self {
@@ -16,11 +16,34 @@ impl From<user_svc::UserError> for ApiError {
     }
 }
 
+/// Supervisors manage the floor's accounts, never an administrator's.
+///
+/// The account screen already hides admins from supervisors and only offers the admin
+/// role to admins, but the commands were reachable directly: a supervisor could
+/// promote themselves or rewrite an admin's PIN. `target_role` is the account being
+/// touched (if any) and `new_role` the role being handed out (if any).
+fn require_admin_for_admin_accounts(
+    svc: &ServiceContext,
+    target_role: Option<&str>,
+    new_role: Option<&str>,
+) -> Result<(), ApiError> {
+    if svc.is_admin() {
+        return Ok(());
+    }
+    let touches_admin = |r: Option<&str>| r.map(|r| r.trim().eq_ignore_ascii_case("admin")).unwrap_or(false);
+    if touches_admin(target_role) || touches_admin(new_role) {
+        return Err(ApiError::Unauthorized(
+            "Only an administrator can manage administrator accounts".to_string(),
+        ));
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn api_user_list(
     svc: State<'_, ServiceContext>,
 ) -> Result<Vec<user_svc::UserDto>, ApiError> {
-    require_staff_manager(&svc)?;
+    require_perm(&svc, "users.manage")?;
     user_svc::list_users(&svc.repo).await.map_err(ApiError::from)
 }
 
@@ -61,7 +84,8 @@ pub async fn api_user_create(
     svc: State<'_, ServiceContext>,
     input: user_svc::CreateUserInput,
 ) -> Result<user_svc::UserDto, ApiError> {
-    require_staff_manager(&svc)?;
+    require_perm(&svc, "users.manage")?;
+    require_admin_for_admin_accounts(&svc, None, input.role.as_deref())?;
     let created = user_svc::create_user(&svc.repo, input)
         .await
         .map_err(ApiError::from)?;
@@ -83,12 +107,28 @@ pub async fn api_user_update(
     id: i64,
     input: user_svc::UpdateUserInput,
 ) -> Result<user_svc::UserDto, ApiError> {
-    require_staff_manager(&svc)?;
+    require_perm(&svc, "users.manage")?;
     let before = user_svc::get_user_by_id(&svc.repo, id).await.ok();
+    require_admin_for_admin_accounts(
+        &svc,
+        before.as_ref().map(|b| b.role.as_str()),
+        input.role.as_deref(),
+    )?;
     let changing_pin = input.pin.is_some();
     let updated = user_svc::update_user(&svc.repo, id, input)
         .await
         .map_err(ApiError::from)?;
+
+    // Someone who changed their own account's role works under the new one at once.
+    if let Some(s) = svc.session().filter(|s| s.user_id == updated.id) {
+        let granted = permissions::load(&svc.repo.pool, updated.id, &updated.role).await;
+        svc.sign_in(crate::service::Session {
+            role: updated.role.clone(),
+            username: updated.username.clone(),
+            permissions: granted,
+            ..s
+        });
+    }
 
     let role_note = match before.as_ref().map(|b| b.role.as_str()) {
         Some(old) if old != updated.role => format!(", role {} to {}", old, updated.role),
@@ -127,9 +167,10 @@ pub async fn api_user_delete(
     svc: State<'_, ServiceContext>,
     id: i64,
 ) -> Result<bool, ApiError> {
-    require_staff_manager(&svc)?;
+    require_perm(&svc, "users.manage")?;
     // Read the name first: once the row is gone the entry could only say "user 4".
     let before = user_svc::get_user_by_id(&svc.repo, id).await.ok();
+    require_admin_for_admin_accounts(&svc, before.as_ref().map(|b| b.role.as_str()), None)?;
     let deleted = user_svc::delete_user(&svc.repo, id)
         .await
         .map_err(ApiError::from)?;
@@ -162,6 +203,7 @@ pub async fn api_user_authenticate(
             // A failed PIN is worth seeing: several in a row on one account is how a
             // guessed PIN shows up.
             svc.sign_out();
+            permissions::set_current_actor(&svc.repo.pool, None).await;
             audit::record(
                 &svc,
                 audit::Entry {
@@ -179,11 +221,14 @@ pub async fn api_user_authenticate(
     };
 
     // The backend now knows who is at the till, so guards have something to ask.
+    let granted = permissions::load(&svc.repo.pool, user.id, &user.role).await;
     svc.sign_in(crate::service::Session {
         user_id: user.id,
         username: user.username.clone(),
         role: user.role.clone(),
+        permissions: granted,
     });
+    permissions::set_current_actor(&svc.repo.pool, Some(user.id)).await;
     audit::log(&svc, audit::AREA_USER, "login", "app_user", user.id, format!("{} signed in", user.username)).await;
 
     Ok(user)
@@ -199,7 +244,131 @@ pub async fn api_user_sign_out(svc: State<'_, ServiceContext>) -> Result<(), Api
         audit::log(&svc, audit::AREA_USER, "logout", "app_user", s.user_id, format!("{} signed out", s.username)).await;
     }
     svc.sign_out();
+    permissions::set_current_actor(&svc.repo.pool, None).await;
     Ok(())
+}
+
+/// What the signed-in person may do, for the UI to show and hide things by. The
+/// commands check again themselves; this only keeps the screens honest.
+#[tauri::command]
+pub async fn api_session_permissions(svc: State<'_, ServiceContext>) -> Result<Vec<String>, ApiError> {
+    let mut keys: Vec<String> = svc.permissions().into_iter().collect();
+    keys.sort();
+    Ok(keys)
+}
+
+#[derive(serde::Serialize)]
+pub struct UserPermissionRow {
+    #[serde(flatten)]
+    pub def: permissions::PermissionDef,
+    /// What the person's role gives on its own.
+    pub role_default: bool,
+    /// "grant", "deny" or null for "use the role default".
+    #[serde(rename = "override")]
+    pub override_effect: Option<String>,
+    /// The result: what they can actually do.
+    pub effective: bool,
+}
+
+#[derive(serde::Serialize)]
+pub struct UserPermissions {
+    pub user_id: i64,
+    pub username: String,
+    pub role: String,
+    pub rows: Vec<UserPermissionRow>,
+}
+
+async fn permissions_view(svc: &ServiceContext, user_id: i64) -> Result<UserPermissions, ApiError> {
+    let user = user_svc::get_user_by_id(&svc.repo, user_id).await.map_err(ApiError::from)?;
+    let overrides = permissions::overrides_for(&svc.repo.pool, user_id)
+        .await
+        .map_err(|e| ApiError::Database(e.to_string()))?;
+    let defaults = permissions::role_defaults(&user.role);
+    let effective = permissions::effective(&user.role, &overrides);
+    let rows = permissions::CATALOG
+        .iter()
+        .map(|d| UserPermissionRow {
+            def: *d,
+            role_default: defaults.contains(d.key),
+            override_effect: overrides.iter().find(|(k, _)| k == d.key).map(|(_, e)| e.clone()),
+            effective: effective.contains(d.key),
+        })
+        .collect();
+    Ok(UserPermissions { user_id: user.id, username: user.username, role: user.role, rows })
+}
+
+#[tauri::command]
+pub async fn api_user_permissions_get(
+    svc: State<'_, ServiceContext>,
+    user_id: i64,
+) -> Result<UserPermissions, ApiError> {
+    require_admin(&svc)?;
+    permissions_view(&svc, user_id).await
+}
+
+/// Sets one person's exceptions. `changes` maps a key to "grant", "deny" or null
+/// (back to the role default). Only admins may, admins themselves can't be
+/// restricted, and admin-only keys can't be handed out.
+#[tauri::command]
+pub async fn api_user_permissions_set(
+    svc: State<'_, ServiceContext>,
+    user_id: i64,
+    changes: std::collections::HashMap<String, Option<String>>,
+) -> Result<UserPermissions, ApiError> {
+    require_admin(&svc)?;
+    let user = user_svc::get_user_by_id(&svc.repo, user_id).await.map_err(ApiError::from)?;
+    if matches!(user.role.as_str(), "admin" | "root") {
+        return Err(ApiError::Validation(
+            "Administrators always have every permission".to_string(),
+        ));
+    }
+    let mut list: Vec<(String, Option<String>)> = Vec::new();
+    for (key, effect) in changes {
+        let def = permissions::find(&key)
+            .ok_or_else(|| ApiError::Validation(format!("Unknown permission '{}'", key)))?;
+        if def.admin_only {
+            return Err(ApiError::Validation(format!("'{}' is for administrators only", def.label)));
+        }
+        if let Some(e) = &effect {
+            if e != "grant" && e != "deny" {
+                return Err(ApiError::Validation(format!("'{}' must be grant, deny or default", key)));
+            }
+        }
+        list.push((key, effect));
+    }
+    if list.is_empty() {
+        return permissions_view(&svc, user_id).await;
+    }
+    let by = svc.session().map(|s| s.user_id);
+    permissions::set_overrides(&svc.repo.pool, user_id, &list, by)
+        .await
+        .map_err(|e| ApiError::Database(e.to_string()))?;
+
+    list.sort();
+    let summary = list
+        .iter()
+        .map(|(k, e)| format!("{} {}", k, e.as_deref().unwrap_or("default")))
+        .collect::<Vec<_>>()
+        .join(", ");
+    audit::log(
+        &svc,
+        audit::AREA_USER,
+        "permissions",
+        "app_user",
+        user_id,
+        format!("Changed permissions for '{}': {}", user.username, summary),
+    )
+    .await;
+    permissions_view(&svc, user_id).await
+}
+
+/// The permission list with each role's defaults, for the permission screen.
+#[tauri::command]
+pub async fn api_permission_catalog(
+    svc: State<'_, ServiceContext>,
+) -> Result<Vec<permissions::PermissionDef>, ApiError> {
+    require_admin(&svc)?;
+    Ok(permissions::CATALOG.to_vec())
 }
 
 #[tauri::command]
@@ -208,5 +377,23 @@ pub async fn api_user_update_self(
     user_id: i64,
     input: user_svc::UpdateSelfInput,
 ) -> Result<user_svc::UserDto, ApiError> {
-    user_svc::update_self(&svc.repo, user_id, input).await.map_err(ApiError::from)
+    // "Self" means the person signed in. Taking user_id on trust let anyone rename any
+    // account (only a PIN change asks for the old PIN).
+    let session = svc.session().ok_or_else(|| {
+        ApiError::Unauthorized("Sign in to change your account".to_string())
+    })?;
+    if session.user_id != user_id {
+        return Err(ApiError::Unauthorized(
+            "You can only change your own account".to_string(),
+        ));
+    }
+    let updated = user_svc::update_self(&svc.repo, user_id, input)
+        .await
+        .map_err(ApiError::from)?;
+    // Keep the session's name current so audit entries carry the new one.
+    svc.sign_in(crate::service::Session {
+        username: updated.username.clone(),
+        ..session
+    });
+    Ok(updated)
 }

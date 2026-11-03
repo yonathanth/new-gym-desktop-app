@@ -4,7 +4,7 @@
 //! the trainers the member and subscription forms offer, and a member's own trainer.
 //! Plus the "is this catalog item in use" counts the delete confirmations show.
 
-use super::error::{require_staff_manager, ApiError};
+use super::error::ApiError;
 use crate::service::audit;
 use crate::service::ServiceContext;
 use serde::Serialize;
@@ -63,7 +63,7 @@ pub async fn api_staff_role_create(
     name: String,
     is_trainer: bool,
 ) -> Result<(), ApiError> {
-    require_staff_manager(&svc)?;
+    crate::api::error::require_perm(&svc, "staff.manage")?;
     let name = clean_role_name(&name)?;
     sqlx::query(
         "INSERT INTO staff_role (name, is_trainer, sort_order) \
@@ -101,7 +101,7 @@ pub async fn api_staff_role_update(
     name: String,
     is_trainer: bool,
 ) -> Result<(), ApiError> {
-    require_staff_manager(&svc)?;
+    crate::api::error::require_perm(&svc, "staff.manage")?;
     let name = clean_role_name(&name)?;
     let mut tx = svc.repo.pool.begin().await.map_err(db)?;
     let old: Option<(String,)> = sqlx::query_as("SELECT name FROM staff_role WHERE id = ?")
@@ -154,7 +154,7 @@ pub async fn api_staff_role_update(
 /// is left pointing at a role that no longer appears anywhere.
 #[tauri::command]
 pub async fn api_staff_role_delete(svc: State<'_, ServiceContext>, id: i64) -> Result<(), ApiError> {
-    require_staff_manager(&svc)?;
+    crate::api::error::require_perm(&svc, "staff.manage")?;
     let (held,): (i64,) = sqlx::query_as(
         "SELECT COUNT(*) FROM staff s JOIN staff_role r ON LOWER(TRIM(s.role)) = LOWER(r.name) WHERE r.id = ?",
     )

@@ -2635,7 +2635,7 @@ mod event_tests {
             assert!(collect_pending_changes(&ctx, 3).await.unwrap().events.is_empty());
             assert!(!events_waiting(&pool).await);
 
-            svc.sign_in(crate::service::Session { user_id: 7, username: "nardo".into(), role: "admin".into() });
+            svc.sign_in(crate::service::Session { user_id: 7, username: "nardo".into(), role: "admin".into(), permissions: Default::default() });
             crate::service::audit::log(&svc, "member", "plan_change", "member", 1, "Monthly -> Quarterly").await;
             assert!(events_waiting(&pool).await);
 

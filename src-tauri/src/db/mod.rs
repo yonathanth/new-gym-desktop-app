@@ -1010,7 +1010,7 @@ mod tests {
             // The group payment shows in each member's history and settles them.
             let abebe = g.members.iter().find(|m| m.full_name == "Abebe").unwrap();
             let hist = crate::repository::financial::list_transactions(
-                &pool, None, None, None, Some(abebe.member_id), None, None, None, None, None, None, None, None,
+                &pool, None, None, None, Some(abebe.member_id), None, None, None, None, None, None, None, None, None,
             )
             .await
             .unwrap();
@@ -1242,7 +1242,10 @@ mod tests {
                 tables,
                 "every table except the deliberate exclusions must be in the backup"
             );
-            assert_eq!(EXCLUDED_TABLES, &["_sqlx_migrations", "device_command", "sync_deletion", "sync_event"]);
+            assert_eq!(
+                EXCLUDED_TABLES,
+                &["_sqlx_migrations", "current_actor", "device_command", "history_pause", "sync_deletion", "sync_event"]
+            );
             let text = serde_json::to_string(&bundle).unwrap();
             let parsed: crate::service::import_export::ExportBundleV1 = serde_json::from_str(&text).unwrap();
 

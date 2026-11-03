@@ -268,6 +268,7 @@ pub async fn list_transactions(
     sort_order: Option<&str>,
     limit: Option<i64>,
     offset: Option<i64>,
+    recorded_by_user_id: Option<i64>,
 ) -> Result<Vec<TransactionWithJoins>, sqlx::Error> {
     let mut query = r#"
         SELECT 
@@ -316,6 +317,9 @@ pub async fn list_transactions(
     }
     if expense_category_id.is_some() {
         query.push_str(" AND t.expense_category_id = ?");
+    }
+    if recorded_by_user_id.is_some() {
+        query.push_str(" AND t.id IN (SELECT transaction_id FROM transaction_recorder WHERE user_id = ?)");
     }
     
     // Handle sorting
@@ -367,6 +371,9 @@ pub async fn list_transactions(
     }
     if let Some(ecid) = expense_category_id {
         query_builder = query_builder.bind(ecid);
+    }
+    if let Some(uid) = recorded_by_user_id {
+        query_builder = query_builder.bind(uid);
     }
 
     query_builder.fetch_all(pool).await

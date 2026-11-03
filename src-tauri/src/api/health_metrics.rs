@@ -81,6 +81,7 @@ pub async fn api_health_metric_standard_create(
     svc: State<'_, ServiceContext>,
     params: CreateStandardParams,
 ) -> Result<HealthMetricStandardDto, ApiError> {
+    crate::api::error::require_perm(&svc, "settings.manage")?;
     create_health_metric_standard(&svc.repo, params.metric_name, params.input)
         .await
         .map_err(ApiError::from)
@@ -92,6 +93,7 @@ pub async fn api_health_metric_standard_update(
     id: i64,
     input: UpdateHealthMetricStandardInput,
 ) -> Result<HealthMetricStandardDto, ApiError> {
+    crate::api::error::require_perm(&svc, "settings.manage")?;
     update_health_metric_standard(&svc.repo, id, input)
         .await
         .map_err(ApiError::from)

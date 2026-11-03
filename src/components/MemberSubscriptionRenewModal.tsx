@@ -42,7 +42,8 @@ export default function MemberSubscriptionRenewModal({
   const [startInput, setStartInput] = useState<string>("");
   const [appliedDiscount, setAppliedDiscount] = useState<CalculateDiscountResult | null>(null);
   // Moving the start off its default is an admin or supervisor's call, with a reason.
-  const { canManageStaff } = useAuth();
+  const { can } = useAuth();
+  const canManageStaff = can("members.override");
   const [defaultStartInput, setDefaultStartInput] = useState<string>("");
   const [overrideReason, setOverrideReason] = useState<string>("");
 

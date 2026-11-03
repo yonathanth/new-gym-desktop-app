@@ -1,0 +1,358 @@
+//! What each account may do on this till.
+//!
+//! A role gives a starting set of permissions (`role_defaults`); an admin can then
+//! grant an extra permission to one person or deny them one their role has. The
+//! exceptions live in `user_permission`, local to this computer: the website keeps its
+//! own, separate set, and nothing here is synced.
+//!
+//! Admins always hold every permission and can't be restricted, so no admin can be
+//! locked out by a stray row. Keys marked `admin_only` can never be granted to anyone
+//! else; they are listed so the permission screen can show them.
+
+use std::collections::HashSet;
+
+use serde::Serialize;
+use sqlx::SqlitePool;
+
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct PermissionDef {
+    pub key: &'static str,
+    pub area: &'static str,
+    /// view | create | edit | delete | approve | manage
+    pub action: &'static str,
+    pub label: &'static str,
+    pub supervisor: bool,
+    pub staff: bool,
+    pub admin_only: bool,
+}
+
+const fn p(
+    key: &'static str,
+    area: &'static str,
+    action: &'static str,
+    label: &'static str,
+    supervisor: bool,
+    staff: bool,
+) -> PermissionDef {
+    PermissionDef { key, area, action, label, supervisor, staff, admin_only: false }
+}
+
+const fn admin(key: &'static str, area: &'static str, action: &'static str, label: &'static str) -> PermissionDef {
+    PermissionDef { key, area, action, label, supervisor: false, staff: false, admin_only: true }
+}
+
+pub const CATALOG: &[PermissionDef] = &[
+    // Analytics
+    p("analytics.view", "Analytics", "view", "Business analytics: revenue, member totals, performance", false, false),
+    // Members
+    p("members.view", "Members", "view", "See members and their details", true, true),
+    p("members.create", "Members", "create", "Register new members", true, true),
+    p("members.detail.view", "Members", "view", "Open a member's detail view", true, false),
+    p("members.edit", "Members", "edit", "Edit member details", true, false),
+    p("members.renew", "Members", "create", "Renew memberships early and renew add-ons", true, false),
+    p("members.freeze", "Members", "edit", "Freeze and unfreeze memberships", true, false),
+    p("members.status", "Members", "approve", "Activate, deactivate and reactivate members", true, false),
+    p("members.stats.view", "Members", "view", "Member totals (total, active, inactive, frozen)", false, false),
+    p("members.payments.view", "Members", "view", "A member's payment history", true, false),
+    p("members.override", "Members", "approve", "Change plan, start date or visits; cancel renewals; correct dates", true, false),
+    p("members.delete", "Members", "delete", "Delete members", false, false),
+    // Services
+    p("services.view", "Services", "view", "See plans, add-ons, drop-in types and discounts", true, true),
+    p("services.create", "Services", "create", "Create plans, add-ons, drop-in types and discounts", false, false),
+    p("services.edit", "Services", "edit", "Edit plans, add-ons, drop-in types and discounts", false, false),
+    p("services.delete", "Services", "delete", "Delete plans, add-ons, drop-in types and discounts", false, false),
+    p("dropins.record", "Services", "create", "Record drop-in visits", true, true),
+    // Groups
+    p("groups.manage", "Groups", "manage", "Create, renew and change groups", true, false),
+    // Prospects
+    p("prospects.delete", "Prospects", "delete", "Delete prospects", true, false),
+    // Finance
+    p("finance.view.own_today", "Finance", "view", "Own entries for today (no totals)", true, true),
+    p("finance.view.today", "Finance", "view", "All of today's entries, with totals", true, false),
+    p("finance.view.range", "Finance", "view", "Any date range, with totals", false, false),
+    p("finance.income.create", "Finance", "create", "Record income by hand", true, true),
+    p("finance.expense.create", "Finance", "create", "Record expenses", true, false),
+    p("finance.reverse", "Finance", "approve", "Reverse (return) a transaction", false, false),
+    p("finance.edit", "Finance", "edit", "Edit transactions", false, false),
+    p("finance.delete", "Finance", "delete", "Delete transactions", false, false),
+    p("finance.settings", "Finance", "manage", "Payment methods, categories and finance cuts", false, false),
+    admin("finance.reset", "Finance", "manage", "Export and reset the ledger"),
+    p("reports.view", "Finance", "view", "Financial reports", false, false),
+    // Inventory
+    p("inventory.manage", "Inventory", "manage", "Verify stock counts", true, false),
+    p("inventory.sales.view", "Inventory", "view", "Inventory sales and money", false, false),
+    // Staff and accounts
+    p("staff.view", "Staff", "view", "See staff and staff attendance", true, false),
+    p("staff.manage", "Staff", "manage", "Add and edit staff and staff roles", true, false),
+    p("staff.delete", "Staff", "delete", "Delete staff", false, false),
+    p("users.manage", "Accounts", "manage", "Manage sign-in accounts (never admins)", true, false),
+    admin("users.permissions.manage", "Accounts", "manage", "Change anyone's permissions"),
+    // Devices
+    p("devices.queue.manage", "Devices", "manage", "Clear or pause the device queue", true, false),
+    p("devices.configure", "Devices", "manage", "Device settings and relinking", false, false),
+    // SMS
+    p("sms.send", "SMS", "create", "Send an SMS to one member", true, true),
+    p("sms.bulk", "SMS", "create", "Bulk, personalised and outreach SMS", true, false),
+    p("sms.history.view", "SMS", "view", "SMS history", true, false),
+    // Settings
+    p("settings.manage", "Settings", "manage", "Gym settings, fees, SMS settings, health metrics, freeze rules", false, false),
+    admin("settings.sync", "Settings", "manage", "Sync and website connection"),
+    admin("audit.view", "Settings", "view", "Audit log"),
+];
+
+pub fn find(key: &str) -> Option<&'static PermissionDef> {
+    CATALOG.iter().find(|d| d.key == key)
+}
+
+/// Every key, for admins.
+pub fn all() -> HashSet<String> {
+    CATALOG.iter().map(|d| d.key.to_string()).collect()
+}
+
+pub fn role_defaults(role: &str) -> HashSet<String> {
+    match role {
+        "admin" | "root" => all(),
+        "supervisor" => CATALOG.iter().filter(|d| d.supervisor).map(|d| d.key.to_string()).collect(),
+        // Anything else, including an unknown role, gets the receptionist's set.
+        _ => CATALOG.iter().filter(|d| d.staff).map(|d| d.key.to_string()).collect(),
+    }
+}
+
+/// Role defaults plus grants, minus denies. Unknown and admin-only keys are ignored.
+pub fn effective(role: &str, overrides: &[(String, String)]) -> HashSet<String> {
+    if matches!(role, "admin" | "root") {
+        return all();
+    }
+    let mut set = role_defaults(role);
+    for (key, effect) in overrides {
+        match find(key) {
+            Some(def) if !def.admin_only => match effect.as_str() {
+                "grant" => {
+                    set.insert(key.clone());
+                }
+                "deny" => {
+                    set.remove(key);
+                }
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+    set
+}
+
+pub async fn overrides_for(pool: &SqlitePool, user_id: i64) -> Result<Vec<(String, String)>, sqlx::Error> {
+    sqlx::query_as::<_, (String, String)>(
+        "SELECT permission, effect FROM user_permission WHERE user_id = ?",
+    )
+    .bind(user_id)
+    .fetch_all(pool)
+    .await
+}
+
+/// What `user_id` may do now. A failed read falls back to the role defaults rather
+/// than to nothing, so a hiccup never locks the till.
+pub async fn load(pool: &SqlitePool, user_id: i64, role: &str) -> HashSet<String> {
+    match overrides_for(pool, user_id).await {
+        Ok(rows) => effective(role, &rows),
+        Err(e) => {
+            log::warn!("permissions: could not read overrides for user {}: {}", user_id, e);
+            role_defaults(role)
+        }
+    }
+}
+
+/// Replaces one person's exceptions. `None` clears a key back to the role default.
+pub async fn set_overrides(
+    pool: &SqlitePool,
+    user_id: i64,
+    changes: &[(String, Option<String>)],
+    by: Option<i64>,
+) -> Result<(), sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    for (key, effect) in changes {
+        match effect {
+            Some(effect) => {
+                sqlx::query(
+                    "INSERT INTO user_permission (user_id, permission, effect, created_by) VALUES (?, ?, ?, ?) \
+                     ON CONFLICT(user_id, permission) DO UPDATE SET effect = excluded.effect, \
+                       created_by = excluded.created_by, created_at = CURRENT_TIMESTAMP",
+                )
+                .bind(user_id)
+                .bind(key)
+                .bind(effect)
+                .bind(by)
+                .execute(&mut *tx)
+                .await?;
+            }
+            None => {
+                sqlx::query("DELETE FROM user_permission WHERE user_id = ? AND permission = ?")
+                    .bind(user_id)
+                    .bind(key)
+                    .execute(&mut *tx)
+                    .await?;
+            }
+        }
+    }
+    tx.commit().await
+}
+
+/// Tells the transaction trigger who is at the till (`None` at sign-out).
+pub async fn set_current_actor(pool: &SqlitePool, user_id: Option<i64>) {
+    let result = sqlx::query(
+        "INSERT INTO current_actor (id, user_id) VALUES (1, ?) \
+         ON CONFLICT(id) DO UPDATE SET user_id = excluded.user_id",
+    )
+    .bind(user_id)
+    .execute(pool)
+    .await;
+    if let Err(e) = result {
+        log::warn!("permissions: could not record the signed-in user: {}", e);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn o(k: &str, e: &str) -> (String, String) {
+        (k.to_string(), e.to_string())
+    }
+
+    #[test]
+    fn keys_are_unique() {
+        let mut seen = HashSet::new();
+        for d in CATALOG {
+            assert!(seen.insert(d.key), "duplicate key {}", d.key);
+        }
+    }
+
+    #[test]
+    fn admin_holds_everything_and_ignores_denies() {
+        let set = effective("admin", &[o("finance.view.range", "deny")]);
+        assert!(set.contains("finance.view.range"));
+        assert!(set.contains("audit.view"));
+    }
+
+    #[test]
+    fn defaults_follow_the_matrix() {
+        let staff = role_defaults("staff");
+        assert!(staff.contains("finance.view.own_today"));
+        assert!(!staff.contains("members.edit"));
+        assert!(!staff.contains("members.detail.view"));
+        for key in ["members.renew", "members.freeze", "members.status", "members.override"] {
+            assert!(!staff.contains(key), "{} is for admins and supervisors", key);
+            assert!(role_defaults("supervisor").contains(key));
+        }
+        assert!(!staff.contains("finance.view.today"));
+        assert!(!staff.contains("services.create"));
+        let sup = role_defaults("supervisor");
+        assert!(sup.contains("members.override"));
+        assert!(sup.contains("members.edit") && sup.contains("members.detail.view"));
+        assert!(!sup.contains("analytics.view"));
+        assert!(!sup.contains("services.delete"));
+        assert!(role_defaults("someone_new").contains("members.view"));
+    }
+
+    #[test]
+    fn grants_and_denies_apply() {
+        let set = effective("staff", &[o("services.edit", "grant"), o("members.view", "deny")]);
+        assert!(set.contains("services.edit"));
+        assert!(!set.contains("members.view"));
+    }
+
+    fn block_on<F: std::future::Future>(fut: F) -> F::Output {
+        tokio::runtime::Runtime::new().expect("tokio runtime").block_on(fut)
+    }
+
+    async fn add_user(pool: &SqlitePool, name: &str, role: &str) -> i64 {
+        sqlx::query("INSERT INTO app_user (username, pin, role) VALUES (?, 'x', ?)")
+            .bind(name)
+            .bind(role)
+            .execute(pool)
+            .await
+            .unwrap()
+            .last_insert_rowid()
+    }
+
+    async fn add_income(pool: &SqlitePool) -> i64 {
+        sqlx::query(
+            "INSERT INTO \"transaction\" (transaction_type, amount, transaction_date, description) \
+             VALUES ('income', 100, CURRENT_TIMESTAMP, 'test')",
+        )
+        .execute(pool)
+        .await
+        .unwrap()
+        .last_insert_rowid()
+    }
+
+    async fn recorder_of(pool: &SqlitePool, tx: i64) -> Option<i64> {
+        sqlx::query_scalar("SELECT user_id FROM transaction_recorder WHERE transaction_id = ?")
+            .bind(tx)
+            .fetch_optional(pool)
+            .await
+            .unwrap()
+    }
+
+    #[test]
+    fn overrides_round_trip_through_the_table() {
+        block_on(async {
+            let pool = crate::db::test_pool().await;
+            let sup = add_user(&pool, "sup1", "supervisor").await;
+            set_overrides(
+                &pool,
+                sup,
+                &[("analytics.view".into(), Some("grant".into())), ("staff.manage".into(), Some("deny".into()))],
+                None,
+            )
+            .await
+            .unwrap();
+            let set = load(&pool, sup, "supervisor").await;
+            assert!(set.contains("analytics.view"));
+            assert!(!set.contains("staff.manage"));
+
+            // Back to the role default.
+            set_overrides(&pool, sup, &[("analytics.view".into(), None)], None).await.unwrap();
+            assert!(!load(&pool, sup, "supervisor").await.contains("analytics.view"));
+
+            // Deleting the account takes its exceptions with it.
+            sqlx::query("DELETE FROM app_user WHERE id = ?").bind(sup).execute(&pool).await.unwrap();
+            assert!(overrides_for(&pool, sup).await.unwrap().is_empty());
+        });
+    }
+
+    #[test]
+    fn transactions_remember_who_recorded_them() {
+        block_on(async {
+            let pool = crate::db::test_pool().await;
+            let st = add_user(&pool, "desk1", "staff").await;
+
+            // Nobody signed in: no owner.
+            let before = add_income(&pool).await;
+            assert_eq!(recorder_of(&pool, before).await, None);
+
+            set_current_actor(&pool, Some(st)).await;
+            let mine = add_income(&pool).await;
+            assert_eq!(recorder_of(&pool, mine).await, Some(st));
+
+            set_current_actor(&pool, None).await;
+            let after = add_income(&pool).await;
+            assert_eq!(recorder_of(&pool, after).await, None);
+
+            // Only the recorder's own rows come back from the list filter.
+            let own = crate::repository::financial::list_transactions(
+                &pool, None, None, None, None, None, None, None, None, None, None, None, None, Some(st),
+            )
+            .await
+            .unwrap();
+            assert_eq!(own.iter().map(|t| t.id).collect::<Vec<_>>(), vec![mine]);
+        });
+    }
+
+    #[test]
+    fn admin_only_and_unknown_keys_cannot_be_granted() {
+        let set = effective("supervisor", &[o("audit.view", "grant"), o("made.up", "grant")]);
+        assert!(!set.contains("audit.view"));
+        assert!(!set.contains("made.up"));
+    }
+}

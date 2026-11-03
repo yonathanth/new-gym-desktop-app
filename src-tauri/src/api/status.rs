@@ -38,6 +38,7 @@ pub async fn api_activate_pending_member(
     member_id: i64,
     input: ActivateMemberInput,
 ) -> Result<MemberDto, ApiError> {
+    crate::api::error::require_perm(&svc, "members.status")?;
     let result = activate_pending_member(&svc.repo, member_id, input)
         .await
         .map_err(ApiError::from)?;
@@ -59,6 +60,7 @@ pub async fn api_freeze_member(
     member_id: i64,
     input: FreezeMemberInput,
 ) -> Result<MemberDto, ApiError> {
+    crate::api::error::require_perm(&svc, "members.freeze")?;
     let result = freeze_member(&svc.repo, member_id, input)
         .await
         .map_err(ApiError::from)?;
@@ -80,6 +82,7 @@ pub async fn api_unfreeze_member(
     member_id: i64,
     input: UnfreezeMemberInput,
 ) -> Result<MemberDto, ApiError> {
+    crate::api::error::require_perm(&svc, "members.freeze")?;
     let result = unfreeze_member(&svc.repo, member_id, input)
         .await
         .map_err(ApiError::from)?;
@@ -101,6 +104,7 @@ pub async fn api_deactivate_member(
     member_id: i64,
     input: DeactivateMemberInput,
 ) -> Result<MemberDto, ApiError> {
+    crate::api::error::require_perm(&svc, "members.status")?;
     let result = deactivate_member(&svc.repo, member_id, input)
         .await
         .map_err(ApiError::from)?;
@@ -122,6 +126,7 @@ pub async fn api_reactivate_member(
     member_id: i64,
     input: ReactivateMemberInput,
 ) -> Result<MemberDto, ApiError> {
+    crate::api::error::require_perm(&svc, "members.status")?;
     // Renewing alone takes someone out of their group; note which one it was.
     let group = match crate::repository::member_group::current_group_of(&svc.repo.pool, member_id).await {
         Ok(Some(gid)) => crate::repository::member_group::get_group(&svc.repo.pool, gid).await.ok(),

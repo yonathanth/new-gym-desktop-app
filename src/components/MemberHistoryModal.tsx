@@ -1,10 +1,12 @@
 import { useEffect, useState, useMemo } from "react";
 import {
   transactionList,
+  transactionReturns,
   type TransactionDto,
 } from "../api/tauri";
 import { formatDate } from "../utils/date";
 import { useCalendar } from "../CalendarContext";
+import { useAuth } from "../AuthContext";
 import MemberPackageHistory from "./MemberPackageHistory";
 
 interface Props {
@@ -31,36 +33,35 @@ export default function MemberHistoryModal({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [selectedTx, setSelectedTx] = useState<TransactionDto | null>(null);
-  const [tab, setTab] = useState<"payments" | "packages">("payments");
+  // Payment history is its own permission; without it only the packages show.
+  const { can } = useAuth();
+  const canPayments = can("members.payments.view");
+  const [tab, setTab] = useState<"payments" | "packages">(canPayments ? "payments" : "packages");
   const [packagesReload, setPackagesReload] = useState(0);
 
   const fetchPayments = async () => {
     setLoading(true);
     setError(null);
     try {
-      // 1. Fetch transactions directly belonging to member
-      // 2. Fetch all negative_return transactions to inspect return links
-      const [memberTxList, allNegativeReturns] = await Promise.all([
-        transactionList({
-          member_id: memberId,
-          sort_by: "transaction_date",
-          sort_order: "desc",
-        }),
-        transactionList({
-          transaction_type: "negative_return",
-          sort_by: "transaction_date",
-          sort_order: "desc",
-        }),
-      ]);
-
-      const memberTxIds = new Set(memberTxList.map((t) => t.id));
-
-      // Find negative returns referencing any of this member's transactions
-      const relevantReturns = allNegativeReturns.filter(
-        (ret) =>
-          (ret.reference_transaction_id && memberTxIds.has(ret.reference_transaction_id)) ||
-          ret.member_id === memberId
+      // The member's own transactions, then the reversals recorded against each one.
+      // Reversals are looked up per transaction rather than by listing every reversal
+      // in the ledger, which only someone allowed the whole ledger may do.
+      const memberTxList = await transactionList({
+        member_id: memberId,
+        sort_by: "transaction_date",
+        sort_order: "desc",
+      });
+      const originals = memberTxList.filter(
+        (t) => t.transaction_type === "income" || t.transaction_type === "expense",
       );
+      const returnLists = await Promise.all(
+        originals.map((t) => transactionReturns(t.id).catch(() => [] as TransactionDto[])),
+      );
+      const seen = new Set<number>();
+      const relevantReturns = [
+        ...returnLists.flat(),
+        ...memberTxList.filter((t) => t.transaction_type === "negative_return"),
+      ].filter((r) => (seen.has(r.id) ? false : (seen.add(r.id), true)));
 
       // Build mapping of reference_transaction_id -> return transactions
       const returnsMap: Record<number, TransactionDto[]> = {};
@@ -100,7 +101,7 @@ export default function MemberHistoryModal({
   useEffect(() => {
     if (open && memberId) {
       setSelectedTx(null);
-      fetchPayments();
+      if (canPayments) fetchPayments();
     }
   }, [open, memberId]);
 
@@ -251,10 +252,13 @@ export default function MemberHistoryModal({
               background: "var(--c-18181c)",
             }}
           >
-            {([
-              ["payments", "Payments"],
-              ["packages", "Packages"],
-            ] as const).map(([key, label]) => (
+            {(canPayments
+              ? ([
+                  ["payments", "Payments"],
+                  ["packages", "Packages"],
+                ] as const)
+              : ([["packages", "Packages"]] as const)
+            ).map(([key, label]) => (
               <button
                 key={key}
                 type="button"

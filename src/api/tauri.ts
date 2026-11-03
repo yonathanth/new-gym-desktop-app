@@ -100,6 +100,28 @@ export async function serviceDelete(id: number): Promise<number> {
   return await invoke<number>("api_service_delete", { id });
 }
 
+export interface PriceHistoryRow {
+  id: number;
+  item_type: string;
+  item_id: number;
+  /** Set for an add-on variant's price. */
+  variant_name: string | null;
+  price: number;
+  /** null: already the price when history began (recorded_at). */
+  valid_from: string | null;
+  /** null: still the price today. */
+  valid_to: string | null;
+  changed_by: string | null;
+  recorded_at: string;
+}
+
+export async function priceHistory(
+  itemType: "service" | "additional_service" | "usage_service",
+  itemId: number,
+): Promise<PriceHistoryRow[]> {
+  return await invoke<PriceHistoryRow[]>("api_price_history", { itemType, itemId });
+}
+
 export async function serviceCategoryCounts(): Promise<
   ServiceCategoryCountDto[]
 > {
@@ -3549,6 +3571,48 @@ export async function memberUnlinkRelation(
  */
 export async function userSignOut(): Promise<void> {
   await invoke("api_user_sign_out");
+}
+
+/** What the signed-in person may do (permission keys). The backend checks again. */
+export async function sessionPermissions(): Promise<string[]> {
+  return await invoke<string[]>("api_session_permissions");
+}
+
+export type PermissionAction = "view" | "create" | "edit" | "delete" | "approve" | "manage";
+
+export interface PermissionDef {
+  key: string;
+  area: string;
+  action: PermissionAction;
+  label: string;
+  supervisor: boolean;
+  staff: boolean;
+  admin_only: boolean;
+}
+
+export interface UserPermissionRow extends PermissionDef {
+  role_default: boolean;
+  override: "grant" | "deny" | null;
+  effective: boolean;
+}
+
+export interface UserPermissions {
+  user_id: number;
+  username: string;
+  role: string;
+  rows: UserPermissionRow[];
+}
+
+export async function userPermissionsGet(userId: number): Promise<UserPermissions> {
+  return await invoke<UserPermissions>("api_user_permissions_get", { userId });
+}
+
+/** `changes` maps a key to "grant", "deny" or null (back to the role default). */
+export async function userPermissionsSet(
+  userId: number,
+  changes: Record<string, "grant" | "deny" | null>,
+): Promise<UserPermissions> {
+  return await invoke<UserPermissions>("api_user_permissions_set", { userId, changes });
 }
 
 export interface AuditEntryDto {

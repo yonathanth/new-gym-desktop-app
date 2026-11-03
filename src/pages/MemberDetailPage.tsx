@@ -54,7 +54,8 @@ export default function MemberDetailPage({
   const [renewModalSub, setRenewModalSub] = useState<MemberAdditionalSubscriptionDto | null>(null);
   const [cancelModalSub, setCancelModalSub] = useState<MemberAdditionalSubscriptionDto | null>(null);
   const [correctModalSub, setCorrectModalSub] = useState<MemberAdditionalSubscriptionDto | null>(null);
-  const { canManageStaff } = useAuth();
+  const { can } = useAuth();
+  const canManageStaff = can("members.override");
   const [freezeMemberOpen, setFreezeMemberOpen] = useState(false);
   // An add-on unfreeze that would end its freeze before the minimum, awaiting a
   // second click. The rule is advisory, so it only asks.
@@ -276,7 +277,7 @@ export default function MemberDetailPage({
             </svg>
             History
           </button>
-          {member && member.status === "active" && (
+          {can("members.freeze") && member && member.status === "active" && (
             <button
               className="button ghost"
               onClick={() => setFreezeMemberOpen(true)}
@@ -285,7 +286,7 @@ export default function MemberDetailPage({
               Freeze
             </button>
           )}
-          {member && member.status === "frozen" && (
+          {can("members.freeze") && member && member.status === "frozen" && (
             <button
               className="button ghost"
               onClick={() => setShowUnfreezeConfirm(true)}
@@ -300,12 +301,16 @@ export default function MemberDetailPage({
               Unfreeze
             </button>
           )}
-          <button className="button ghost" onClick={() => setEditing(true)} style={{ fontSize: 13, padding: "7px 14px" }}>
-            Edit
-          </button>
-          <button className="button danger" onClick={() => setConfirmDelete(true)} style={{ fontSize: 13, padding: "7px 14px" }}>
-            Delete
-          </button>
+          {can("members.edit") && (
+            <button className="button ghost" onClick={() => setEditing(true)} style={{ fontSize: 13, padding: "7px 14px" }}>
+              Edit
+            </button>
+          )}
+          {can("members.delete") && (
+            <button className="button danger" onClick={() => setConfirmDelete(true)} style={{ fontSize: 13, padding: "7px 14px" }}>
+              Delete
+            </button>
+          )}
         </div>
       </div>
 

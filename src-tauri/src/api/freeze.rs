@@ -50,6 +50,7 @@ pub async fn api_freeze_rule_set(
     plan_id: i64,
     rule: FreezeRule,
 ) -> Result<(), ApiError> {
+    crate::api::error::require_perm(&svc, "settings.manage")?;
     let before = freeze_rules::get_rule(&svc.repo, &kind, plan_id).await.map_err(db)?;
     freeze_rules::set_rule(&svc.repo, &kind, plan_id, &rule).await.map_err(db)?;
     let after = freeze_rules::get_rule(&svc.repo, &kind, plan_id).await.map_err(db)?;

@@ -46,14 +46,19 @@ pub fn require_root(svc: &crate::service::ServiceContext) -> Result<(), ApiError
     }
 }
 
-/// Admins and supervisors both run the floor.
-pub fn require_staff_manager(svc: &crate::service::ServiceContext) -> Result<(), ApiError> {
-    if svc.can_manage_staff() {
+/// Refuses a call unless the signed-in person holds `key` (role default or an admin's
+/// grant; see `service::permissions`).
+pub fn require_perm(svc: &crate::service::ServiceContext, key: &str) -> Result<(), ApiError> {
+    if svc.has_perm(key) {
         Ok(())
     } else {
-        Err(ApiError::Unauthorized(
-            "This needs a manager or supervisor account".to_string(),
-        ))
+        let what = crate::service::permissions::find(key)
+            .map(|d| d.label)
+            .unwrap_or(key);
+        Err(ApiError::Unauthorized(format!(
+            "Not allowed: your account doesn't have the \"{}\" permission. Ask an admin if you need it.",
+            what
+        )))
     }
 }
 

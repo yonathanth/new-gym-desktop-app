@@ -1,3 +1,4 @@
+import { useAuth } from "../AuthContext";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   potentialCustomerCounts,
@@ -78,6 +79,7 @@ function RowMenu({
   onStatus: (s: "pending" | "ignored") => void;
   onDelete: () => void;
 }) {
+  const canDelete = useAuth().can("prospects.delete");
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -147,8 +149,8 @@ function RowMenu({
           {p.status === "pending" && item("Mark not interested", () => onStatus("ignored"))}
           {p.status === "ignored" && item("Move back to waiting", () => onStatus("pending"))}
           {p.status === "converted" && p.converted_to_member_id != null && item("Open member", () => openMember(p.converted_to_member_id!))}
-          <div style={{ height: 1, background: UI.border, margin: "4px 6px" }} />
-          {item("Delete", onDelete, true)}
+          {canDelete && <div style={{ height: 1, background: UI.border, margin: "4px 6px" }} />}
+          {canDelete && item("Delete", onDelete, true)}
         </div>
       )}
     </div>

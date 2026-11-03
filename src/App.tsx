@@ -66,7 +66,7 @@ interface StatusPopupData {
 }
 
 function App() {
-  const { currentUser, isManager } = useAuth();
+  const { currentUser, isManager, can } = useAuth();
   const [route, setRoute] = useState<RouteKey>("members");
   const [routeParams, setRouteParams] = useState<any>(null);
   const [activeModal, setActiveModal] = useState<string | null>(null);
@@ -229,7 +229,8 @@ function App() {
       content = isManager ? <AuditLogPage /> : <AttendancePage />;
       break;
     case "staff":
-      content = <StaffPage />;
+      // Each screen below is refused by the backend too; this just avoids a page of errors.
+      content = can("staff.view") ? <StaffPage /> : <AttendancePage />;
       break;
     case "attendance":
       content = <AttendancePage />;
@@ -238,7 +239,7 @@ function App() {
       content = <AttendanceScanPage />;
       break;
     case "analytics":
-      content = isManager ? <AnalyticsPage /> : <AttendancePage />;
+      content = can("analytics.view") ? <AnalyticsPage /> : <AttendancePage />;
       break;
     case "services":
       content = <ServicesPage />;
@@ -278,7 +279,7 @@ function App() {
       content = <LogsPage />;
       break;
     case "reports":
-      content = <ReportsPage />;
+      content = can("reports.view") ? <ReportsPage /> : <AttendancePage />;
       break;
     case "health_metrics_history":
       content = (
@@ -349,7 +350,8 @@ function App() {
       {activeModal === "add_member" ? (
         <MemberModal open={true} onClose={() => setActiveModal(null)} />
       ) : null}
-      {route === "members" && routeParams?.memberId ? (
+      {/* Every "open member" link lands here; without the permission it never opens. */}
+      {route === "members" && routeParams?.memberId && can("members.detail.view") ? (
         <div
           className="modal-backdrop"
           onClick={closeMemberDetail}

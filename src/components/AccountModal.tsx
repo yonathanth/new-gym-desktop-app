@@ -33,7 +33,8 @@ export default function AccountModal({
   open: boolean;
   onClose: () => void;
 }) {
-  const { currentUser, isManager, canManageStaff, setCurrentUser, logout } = useAuth();
+  const { currentUser, isManager, can, setCurrentUser, logout } = useAuth();
+  const canManageStaff = can("users.manage");
 
   // Self account state
   const [selfUsername, setSelfUsername] = useState<string>("");

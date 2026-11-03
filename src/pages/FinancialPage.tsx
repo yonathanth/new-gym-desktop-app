@@ -275,7 +275,11 @@ export default function FinancialPage() {
   const [expenseCategories, setExpenseCategories] = useState<ExpenseCategoryDto[]>([]);
   const [services, setServices] = useState<ServiceDto[]>([]);
 
-  const { isManager } = useAuth();
+  const { can } = useAuth();
+  // Any date range with totals; today with totals; or only today's own entries. The
+  // backend narrows every query to the same scope, so these only shape the screen.
+  const isManager = can("finance.view.range");
+  const canTotals = isManager || can("finance.view.today");
   const { mode } = useCalendar();
   const calendar = useMemo(() => ({ calendar: mode as "gc" | "et" }), [mode]);
 
@@ -286,7 +290,7 @@ export default function FinancialPage() {
     financeDataSince().then(setDataSince).catch(() => setDataSince(null));
   }, [refreshKey]);
 
-  // If user is limited (not manager), enforce today only
+  // Without the range permission, today only
   useEffect(() => {
     if (!isManager) {
       setSelectedPeriod("today");
@@ -469,6 +473,10 @@ export default function FinancialPage() {
   useEffect(() => {
     let mounted = true;
     async function loadSummary() {
+      if (!canTotals) {
+        setSummaryGroups([]);
+        return;
+      }
       try {
         const groups = await transactionSummary(sharedFilters);
         if (!mounted) return;
@@ -481,7 +489,7 @@ export default function FinancialPage() {
     return () => {
       mounted = false;
     };
-  }, [sharedFilters, refreshKey]);
+  }, [sharedFilters, refreshKey, canTotals]);
 
   // Totals calculation
   const totals = useMemo(() => {
@@ -904,20 +912,24 @@ export default function FinancialPage() {
             )}
           </div>
 
-          <button
-            className="button ghost"
-            onClick={() => handleAddTransaction("expense")}
-            style={{ fontSize: 13, padding: "8px 16px", fontWeight: 600 }}
-          >
-            + Expense
-          </button>
-          <button
-            className="button"
-            onClick={() => handleAddTransaction("income")}
-            style={{ fontSize: 13, padding: "8px 16px", fontWeight: 600 }}
-          >
-            + Income
-          </button>
+          {can("finance.expense.create") && (
+            <button
+              className="button ghost"
+              onClick={() => handleAddTransaction("expense")}
+              style={{ fontSize: 13, padding: "8px 16px", fontWeight: 600 }}
+            >
+              + Expense
+            </button>
+          )}
+          {can("finance.income.create") && (
+            <button
+              className="button"
+              onClick={() => handleAddTransaction("income")}
+              style={{ fontSize: 13, padding: "8px 16px", fontWeight: 600 }}
+            >
+              + Income
+            </button>
+          )}
         </div>
       </div>
 
@@ -985,7 +997,8 @@ export default function FinancialPage() {
         </button>
       </div>
 
-      {/* Summary Cards */}
+      {/* Summary Cards: business totals, so only for those who may see all of today */}
+      {canTotals && (
       <div
         style={{
           display: "grid",
@@ -1014,6 +1027,12 @@ export default function FinancialPage() {
           color={totals.netProfit >= 0 ? "var(--c-4ade80)" : "var(--c-f87171)"}
         />
       </div>
+      )}
+      {!canTotals && (
+        <div style={{ fontSize: 13, color: "var(--c-94a3b8)" }}>
+          Showing the entries you recorded today.
+        </div>
+      )}
 
       {/* Filter Control Bar */}
       <div
@@ -1828,7 +1847,8 @@ export default function FinancialPage() {
             )}
 
             <div style={{ display: "flex", gap: 8, marginTop: 18 }}>
-              {(detailsTransaction.transaction_type === "income" || detailsTransaction.transaction_type === "expense") && (() => {
+              {/* Reverse button switched off for now (not decided yet). Uncomment to bring it back.
+              {can("finance.reverse") && (detailsTransaction.transaction_type === "income" || detailsTransaction.transaction_type === "expense") && (() => {
                 const left = detailsTransaction.amount - detailReturns.reduce((sum, r) => sum + r.amount, 0);
                 const isInc = detailsTransaction.transaction_type === "income";
                 return (
@@ -1843,6 +1863,7 @@ export default function FinancialPage() {
                   </button>
                 );
               })()}
+              */}
               <button className="button" onClick={() => setDetailsTransaction(null)} style={{ flex: 1 }}>
                 Close
               </button>

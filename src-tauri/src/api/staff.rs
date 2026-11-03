@@ -12,7 +12,6 @@ use crate::service::staff::{
 };
 use crate::service::ServiceContext;
 use super::error::ApiError;
-use crate::api::error::require_staff_manager;
 use crate::service::audit;
 
 impl From<StaffError> for ApiError {
@@ -31,7 +30,7 @@ pub async fn api_staff_list(
     svc: State<'_, ServiceContext>,
     params: StaffListParams,
 ) -> Result<Vec<StaffDto>, ApiError> {
-    require_staff_manager(&svc)?;
+    crate::api::error::require_perm(&svc, "staff.view")?;
     svc_staff::list_staff(&svc.repo, params).await.map_err(ApiError::from)
 }
 
@@ -42,6 +41,7 @@ pub async fn api_staff_count(svc: State<'_, ServiceContext>, search: Option<Stri
 
 #[tauri::command]
 pub async fn api_staff_get_by_id(svc: State<'_, ServiceContext>, id: i64) -> Result<StaffDto, ApiError> {
+    crate::api::error::require_perm(&svc, "staff.view")?;
     svc_staff::get_staff_by_id(&svc.repo, id).await.map_err(ApiError::from)
 }
 
@@ -50,7 +50,7 @@ pub async fn api_staff_create(
     svc: State<'_, ServiceContext>,
     input: CreateStaffInput,
 ) -> Result<StaffDto, ApiError> {
-    require_staff_manager(&svc)?;
+    crate::api::error::require_perm(&svc, "staff.manage")?;
     let created = svc_staff::create_staff(&svc.repo, input)
         .await
         .map_err(ApiError::from)?;
@@ -72,7 +72,7 @@ pub async fn api_staff_update(
     id: i64,
     input: UpdateStaffInput,
 ) -> Result<StaffDto, ApiError> {
-    require_staff_manager(&svc)?;
+    crate::api::error::require_perm(&svc, "staff.manage")?;
     let updated = svc_staff::update_staff(&svc.repo, id, input)
         .await
         .map_err(ApiError::from)?;
@@ -98,7 +98,7 @@ pub async fn api_staff_set_status(
     id: i64,
     status: String,
 ) -> Result<StaffDto, ApiError> {
-    require_staff_manager(&svc)?;
+    crate::api::error::require_perm(&svc, "staff.manage")?;
     let updated = svc_staff::set_staff_status(&svc.repo, id, &status)
         .await
         .map_err(ApiError::from)?;
@@ -117,7 +117,7 @@ pub async fn api_staff_set_status(
 
 #[tauri::command]
 pub async fn api_staff_delete(svc: State<'_, ServiceContext>, id: i64) -> Result<(), ApiError> {
-    require_staff_manager(&svc)?;
+    crate::api::error::require_perm(&svc, "staff.delete")?;
     let before = svc_staff::get_staff_by_id(&svc.repo, id).await.ok();
     svc_staff::delete_staff(&svc.repo, id)
         .await
@@ -152,6 +152,7 @@ pub async fn api_staff_attendance_list_by_staff_and_range(
     from_date: String,
     to_date: String,
 ) -> Result<Vec<StaffAttendanceRecordDto>, ApiError> {
+    crate::api::error::require_perm(&svc, "staff.view")?;
     svc_staff::list_staff_attendance_by_staff_and_range(&svc.repo, staff_id, from_date, to_date)
         .await
         .map_err(ApiError::from)
@@ -162,6 +163,7 @@ pub async fn api_staff_attendance_list_by_date(
     svc: State<'_, ServiceContext>,
     date: String,
 ) -> Result<Vec<StaffAttendanceRecordDto>, ApiError> {
+    crate::api::error::require_perm(&svc, "staff.view")?;
     svc_staff::list_staff_attendance_by_date(&svc.repo, date).await.map_err(ApiError::from)
 }
 
@@ -172,6 +174,7 @@ pub async fn api_staff_attendance_days_in_range(
     from_date: String,
     to_date: String,
 ) -> Result<StaffAttendanceDaysDto, ApiError> {
+    crate::api::error::require_perm(&svc, "staff.view")?;
     svc_staff::staff_attendance_days_in_range(&svc.repo, staff_id, from_date, to_date)
         .await
         .map_err(ApiError::from)

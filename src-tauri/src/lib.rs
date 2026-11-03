@@ -184,6 +184,7 @@ pub fn run() {
       crate::api::service::api_service_update,
       crate::api::service::api_service_delete,
       crate::api::service::api_service_category_counts,
+      crate::api::service::api_price_history,
         // Member
       crate::api::member::api_member_create,
       crate::api::member::api_member_list,
@@ -425,6 +426,10 @@ pub fn run() {
       crate::api::audit::api_audit_log_facets,
       crate::api::audit::api_audit_note,
         crate::api::user::api_user_update_self,
+        crate::api::user::api_session_permissions,
+        crate::api::user::api_user_permissions_get,
+        crate::api::user::api_user_permissions_set,
+        crate::api::user::api_permission_catalog,
         // Additional Services & Subscriptions
         crate::api::additional_service::api_additional_service_list,
         crate::api::additional_service::api_additional_service_get,

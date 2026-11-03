@@ -20,6 +20,7 @@ impl From<AnalyticsError> for ApiError {
 pub async fn api_analytics_overall_stats(
     svc: State<'_, ServiceContext>,
 ) -> Result<OverallStatsDto, ApiError> {
+    crate::api::error::require_perm(&svc, "analytics.view")?;
     get_overall_stats(&svc.repo).await.map_err(ApiError::from)
 }
 
@@ -28,6 +29,7 @@ pub async fn api_analytics_get(
     svc: State<'_, ServiceContext>,
     params: AnalyticsParams,
 ) -> Result<AnalyticsDataDto, ApiError> {
+    crate::api::error::require_perm(&svc, "analytics.view")?;
     get_analytics(&svc.repo, params).await.map_err(ApiError::from)
 }
 
@@ -35,6 +37,7 @@ pub async fn api_analytics_get(
 pub async fn api_analytics_member_distribution_status(
     svc: State<'_, ServiceContext>,
 ) -> Result<Vec<StatusSliceDto>, ApiError> {
+    crate::api::error::require_perm(&svc, "analytics.view")?;
     get_member_distribution_by_status(&svc.repo).await.map_err(ApiError::from)
 }
 
@@ -42,6 +45,7 @@ pub async fn api_analytics_member_distribution_status(
 pub async fn api_analytics_member_distribution_service(
     svc: State<'_, ServiceContext>,
 ) -> Result<Vec<ServiceSliceDto>, ApiError> {
+    crate::api::error::require_perm(&svc, "analytics.view")?;
     get_member_distribution_by_service(&svc.repo).await.map_err(ApiError::from)
 }
 
@@ -50,6 +54,7 @@ pub async fn api_analytics_attendance(
     svc: State<'_, ServiceContext>,
     params: AttendanceParams,
 ) -> Result<Vec<TimeCountDto>, ApiError> {
+    crate::api::error::require_perm(&svc, "analytics.view")?;
     get_attendance_chart(&svc.repo, params).await.map_err(ApiError::from)
 }
 
@@ -58,6 +63,7 @@ pub async fn api_analytics_overall_for_period(
     svc: State<'_, ServiceContext>,
     period: String,
 ) -> Result<OverallStatsDto, ApiError> {
+    crate::api::error::require_perm(&svc, "analytics.view")?;
     get_overall_stats_for_period(&svc.repo, period).await.map_err(ApiError::from)
 }
 
@@ -66,6 +72,7 @@ pub async fn api_analytics_hourly_attendance(
     svc: State<'_, ServiceContext>,
     params: HourlyAttendanceParams,
 ) -> Result<Vec<TimeCountDto>, ApiError> {
+    crate::api::error::require_perm(&svc, "analytics.view")?;
     get_hourly_attendance_chart(&svc.repo, params).await.map_err(ApiError::from)
 }
 
@@ -79,11 +86,11 @@ pub async fn api_analytics_dashboard(
     from: String,
     to: String,
 ) -> Result<serde_json::Value, crate::api::error::ApiError> {
+    crate::api::error::require_perm(&svc, "analytics.view")?;
     let parse = |s: &str| {
         chrono::NaiveDate::parse_from_str(s.trim(), "%Y-%m-%d")
             .map_err(|_| crate::api::error::ApiError::Validation(format!("Invalid date '{}'", s)))
     };
-    crate::api::error::require_admin(&svc)?;
     let (from, to) = (parse(&from)?, parse(&to)?);
     if (to - from).num_days().abs() > 800 {
         return Err(crate::api::error::ApiError::Validation("Pick a range of at most two years".into()));
@@ -106,11 +113,11 @@ pub async fn api_analytics_people(
     page: Option<i64>,
     page_size: Option<i64>,
 ) -> Result<serde_json::Value, crate::api::error::ApiError> {
+    crate::api::error::require_perm(&svc, "analytics.view")?;
     let parse = |s: &str| {
         chrono::NaiveDate::parse_from_str(s.trim(), "%Y-%m-%d")
             .map_err(|_| crate::api::error::ApiError::Validation(format!("Invalid date '{}'", s)))
     };
-    crate::api::error::require_admin(&svc)?;
     if kind != "new" && kind != "renewed" {
         return Err(crate::api::error::ApiError::Validation("kind must be 'new' or 'renewed'".into()));
     }

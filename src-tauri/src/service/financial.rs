@@ -157,6 +157,10 @@ pub struct TransactionListParams {
     pub sort_order: Option<String>,
     pub limit: Option<i64>,
     pub offset: Option<i64>,
+    /// Only transactions this account recorded. Set by the backend for people who may
+    /// see only their own entries; the UI never needs to send it.
+    #[serde(default)]
+    pub recorded_by_user_id: Option<i64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -520,6 +524,7 @@ pub async fn list_transactions(
         params.sort_order.as_deref(),
         params.limit,
         params.offset,
+        params.recorded_by_user_id,
     )
     .await?;
     

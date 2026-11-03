@@ -19,7 +19,7 @@ export default function Layout({
   onNavigate,
   title = "",
 }: LayoutProps) {
-  const { currentUser, isManager, canManageStaff, logout } = useAuth();
+  const { currentUser, isManager, can, logout } = useAuth();
   const [theme, setTheme] = useTheme();
   const [unreadCount, setUnreadCount] = useState<number>(0);
   const [stockWaiting, setStockWaiting] = useState<number>(0);
@@ -172,21 +172,23 @@ export default function Layout({
             collapsed={collapsed}
             onClick={() => onNavigate("potential_customers")}
           />
-          <NavItem
-            icon={<FinanceIcon />}
-            label="Finance"
-            active={currentRoute === "finance"}
-            collapsed={collapsed}
-            onClick={() => onNavigate("finance")}
-          />
+          {(can("finance.view.own_today") || can("finance.view.today") || can("finance.view.range")) && (
+            <NavItem
+              icon={<FinanceIcon />}
+              label="Finance"
+              active={currentRoute === "finance"}
+              collapsed={collapsed}
+              onClick={() => onNavigate("finance")}
+            />
+          )}
           <NavItem
             icon={<StaffIcon />}
             label="Staff"
             active={currentRoute === "staff"}
             collapsed={collapsed}
             onClick={() => {
-              // Supervisors run the floor, so the staff screen is theirs too.
-              if (!canManageStaff) {
+              // Supervisors run the floor, so the staff screen is theirs by default.
+              if (!can("staff.view")) {
                 setShowStaffRestrictedModal(true);
               } else {
                 onNavigate("staff");
@@ -207,8 +209,8 @@ export default function Layout({
             collapsed={collapsed}
             onClick={() => onNavigate("schedules")}
           />
-          {/* Managers only, and the backend refuses the query for anyone else. */}
-          {isManager && (
+          {/* Admins, or whoever an admin granted it; the backend checks too. */}
+          {can("analytics.view") && (
             <NavItem
               icon={<AnalyticsIcon />}
               label="Analytics"

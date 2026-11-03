@@ -1,3 +1,4 @@
+import { useAuth } from "../AuthContext";
 import { useState, useEffect, useMemo } from "react";
 import type { DiscountDto } from "../api/tauri";
 import {
@@ -12,6 +13,10 @@ import DiscountDetailModal from "./DiscountDetailModal";
 import ConfirmModal from "./ConfirmModal";
 
 export default function DiscountsTab() {
+  const { can } = useAuth();
+  const canCreate = can("services.create");
+  const canEdit = can("services.edit");
+  const canDelete = can("services.delete");
   const { mode } = useCalendar();
   const calendar = useMemo(() => ({ calendar: mode as "gc" | "et" }), [mode]);
 
@@ -179,26 +184,28 @@ export default function DiscountsTab() {
           </div>
         </div>
 
-        <button
-          className="button"
-          onClick={() => {
-            setEditingDiscount(null);
-            setModalOpen(true);
-          }}
-          style={{
-            background: "var(--c-ffffff)",
-            color: "var(--c-000000)",
-            border: "none",
-            fontWeight: 600,
-            fontSize: 13,
-            padding: "8px 16px",
-            display: "flex",
-            alignItems: "center",
-            gap: 6,
-          }}
-        >
-          <span>+</span> New Discount
-        </button>
+        {canCreate && (
+          <button
+            className="button"
+            onClick={() => {
+              setEditingDiscount(null);
+              setModalOpen(true);
+            }}
+            style={{
+              background: "var(--c-ffffff)",
+              color: "var(--c-000000)",
+              border: "none",
+              fontWeight: 600,
+              fontSize: 13,
+              padding: "8px 16px",
+              display: "flex",
+              alignItems: "center",
+              gap: 6,
+            }}
+          >
+            <span>+</span> New Discount
+          </button>
+        )}
       </div>
 
       {/* Content Table / Cards */}
@@ -385,41 +392,47 @@ export default function DiscountsTab() {
                     {/* Actions */}
                     <td style={{ padding: "12px 16px", textAlign: "right" }}>
                       <div style={{ display: "inline-flex", gap: 6 }}>
-                        <button
-                          type="button"
-                          className="button ghost"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleToggleActive(d);
-                          }}
-                          title={d.is_active ? "Pause / Disable" : "Activate"}
-                          style={{ padding: "4px 8px", fontSize: 11.5 }}
-                        >
-                          {d.is_active ? "Pause" : "Enable"}
-                        </button>
-                        <button
-                          type="button"
-                          className="button ghost"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setEditingDiscount(d);
-                            setModalOpen(true);
-                          }}
-                          style={{ padding: "4px 8px", fontSize: 11.5 }}
-                        >
-                          Edit
-                        </button>
-                        <button
-                          type="button"
-                          className="button danger"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setConfirmDeleteId(d.id);
-                          }}
-                          style={{ padding: "4px 8px", fontSize: 11.5 }}
-                        >
-                          Delete
-                        </button>
+                        {canEdit && (
+                          <button
+                            type="button"
+                            className="button ghost"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleToggleActive(d);
+                            }}
+                            title={d.is_active ? "Pause / Disable" : "Activate"}
+                            style={{ padding: "4px 8px", fontSize: 11.5 }}
+                          >
+                            {d.is_active ? "Pause" : "Enable"}
+                          </button>
+                        )}
+                        {canEdit && (
+                          <button
+                            type="button"
+                            className="button ghost"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setEditingDiscount(d);
+                              setModalOpen(true);
+                            }}
+                            style={{ padding: "4px 8px", fontSize: 11.5 }}
+                          >
+                            Edit
+                          </button>
+                        )}
+                        {canDelete && (
+                          <button
+                            type="button"
+                            className="button danger"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setConfirmDeleteId(d.id);
+                            }}
+                            style={{ padding: "4px 8px", fontSize: 11.5 }}
+                          >
+                            Delete
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>

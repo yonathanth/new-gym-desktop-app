@@ -1,3 +1,4 @@
+import { useAuth } from "../AuthContext";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   smsBalance,
@@ -8,6 +9,8 @@ import {
   smsRenewalCandidates,
   smsSendRenewalToMembers,
   memberList,
+  serviceList,
+  type ServiceDto,
   type SmsHistoryItem,
   type RenewalCandidateDto,
   type MemberSummaryDto,
@@ -40,8 +43,13 @@ export default function SmsPage() {
   const { mode } = useCalendar();
   const calendar = useMemo(() => ({ calendar: mode as "gc" | "et" }), [mode]);
 
+  // Bulk, outreach and renewal sends reach many members at once, and the history
+  // lists everyone messaged; each has its own permission (the backend checks too).
+  const { can } = useAuth();
+  const canBulk = can("sms.bulk");
+  const canHistory = can("sms.history.view");
   const [activeTab, setActiveTab] = useState<Tab>("send");
-  const [sendSubMode, setSendSubMode] = useState<SendSubMode>("members");
+  const [sendSubMode, setSendSubMode] = useState<SendSubMode>(canBulk ? "members" : "single");
 
   const [balance, setBalance] = useState<{ balance: string; estimatedMessages: number } | null>(null);
   const [balanceLoading, setBalanceLoading] = useState(false);
@@ -58,6 +66,10 @@ export default function SmsPage() {
   const [bulkSending, setBulkSending] = useState(false);
 
   const [memberSearch, setMemberSearch] = useState("");
+  // Narrow the recipients before choosing them, e.g. only inactive members.
+  const [pickStatus, setPickStatus] = useState<string>("all");
+  const [pickService, setPickService] = useState<string>("all");
+  const [pickServices, setPickServices] = useState<ServiceDto[]>([]);
   const [memberListForPick, setMemberListForPick] = useState<MemberSummaryDto[]>([]);
   const [membersLoading, setMembersLoading] = useState(false);
   const [selectedMemberIds, setSelectedMemberIds] = useState<Set<number>>(new Set());
@@ -145,9 +157,12 @@ export default function SmsPage() {
     setMembersLoading(true);
     try {
       const list = await memberList({
-        limit: 300,
+        // High enough that "Select all" reaches everyone the filters match.
+        limit: 5000,
         offset: 0,
         search: memberSearch.trim() || undefined,
+        status_filter: pickStatus === "all" ? undefined : pickStatus,
+        service_filter: pickService === "all" ? undefined : Number(pickService),
       });
       setMemberListForPick(list.data);
     } catch {
@@ -155,13 +170,19 @@ export default function SmsPage() {
     } finally {
       setMembersLoading(false);
     }
-  }, [memberSearch]);
+  }, [memberSearch, pickStatus, pickService]);
+
+  useEffect(() => {
+    if (sendSubMode === "members" && pickServices.length === 0) {
+      serviceList().then(setPickServices).catch(() => setPickServices([]));
+    }
+  }, [sendSubMode, pickServices.length]);
 
   useEffect(() => {
     if (activeTab === "send" && sendSubMode === "members") {
       loadMembersForPick();
     }
-  }, [activeTab, sendSubMode, memberSearch, loadMembersForPick]);
+  }, [activeTab, sendSubMode, memberSearch, pickStatus, pickService, loadMembersForPick]);
 
   const toggleCandidate = (id: number) => {
     setSelectedCandidateIds((prev) => {
@@ -311,65 +332,71 @@ export default function SmsPage() {
           Send SMS
         </button>
 
-        <button
-          onClick={() => {
-            setActiveTab("renewal");
-            setError(null);
-          }}
-          style={{
-            background: activeTab === "renewal" ? "rgba(var(--rgb-ov), 0.12)" : "transparent",
-            border: activeTab === "renewal" ? "1px solid rgba(var(--rgb-ov), 0.2)" : "1px solid transparent",
-            color: activeTab === "renewal" ? "var(--c-ffffff)" : "var(--c-94a3b8)",
-            borderRadius: 6,
-            padding: "6px 14px",
-            fontSize: 13,
-            fontWeight: activeTab === "renewal" ? 600 : 500,
-            cursor: "pointer",
-            transition: "all 120ms ease",
-          }}
-        >
-          Renewal Reminders
-        </button>
+        {canBulk && (
+          <button
+            onClick={() => {
+              setActiveTab("renewal");
+              setError(null);
+            }}
+            style={{
+              background: activeTab === "renewal" ? "rgba(var(--rgb-ov), 0.12)" : "transparent",
+              border: activeTab === "renewal" ? "1px solid rgba(var(--rgb-ov), 0.2)" : "1px solid transparent",
+              color: activeTab === "renewal" ? "var(--c-ffffff)" : "var(--c-94a3b8)",
+              borderRadius: 6,
+              padding: "6px 14px",
+              fontSize: 13,
+              fontWeight: activeTab === "renewal" ? 600 : 500,
+              cursor: "pointer",
+              transition: "all 120ms ease",
+            }}
+          >
+            Renewal Reminders
+          </button>
+        )}
 
-        <button
-          onClick={() => {
-            setActiveTab("outreach");
-            setError(null);
-          }}
-          style={{
-            background: activeTab === "outreach" ? "rgba(var(--rgb-ov), 0.12)" : "transparent",
-            border: activeTab === "outreach" ? "1px solid rgba(var(--rgb-ov), 0.2)" : "1px solid transparent",
-            color: activeTab === "outreach" ? "var(--c-ffffff)" : "var(--c-94a3b8)",
-            borderRadius: 6,
-            padding: "6px 14px",
-            fontSize: 13,
-            fontWeight: activeTab === "outreach" ? 600 : 500,
-            cursor: "pointer",
-            transition: "all 120ms ease",
-          }}
-        >
-          Absent &amp; Inactive
-        </button>
+        {canBulk && (
+          <button
+            onClick={() => {
+              setActiveTab("outreach");
+              setError(null);
+            }}
+            style={{
+              background: activeTab === "outreach" ? "rgba(var(--rgb-ov), 0.12)" : "transparent",
+              border: activeTab === "outreach" ? "1px solid rgba(var(--rgb-ov), 0.2)" : "1px solid transparent",
+              color: activeTab === "outreach" ? "var(--c-ffffff)" : "var(--c-94a3b8)",
+              borderRadius: 6,
+              padding: "6px 14px",
+              fontSize: 13,
+              fontWeight: activeTab === "outreach" ? 600 : 500,
+              cursor: "pointer",
+              transition: "all 120ms ease",
+            }}
+          >
+            Absent &amp; Inactive
+          </button>
+        )}
 
-        <button
-          onClick={() => {
-            setActiveTab("history");
-            setError(null);
-          }}
-          style={{
-            background: activeTab === "history" ? "rgba(var(--rgb-ov), 0.12)" : "transparent",
-            border: activeTab === "history" ? "1px solid rgba(var(--rgb-ov), 0.2)" : "1px solid transparent",
-            color: activeTab === "history" ? "var(--c-ffffff)" : "var(--c-94a3b8)",
-            borderRadius: 6,
-            padding: "6px 14px",
-            fontSize: 13,
-            fontWeight: activeTab === "history" ? 600 : 500,
-            cursor: "pointer",
-            transition: "all 120ms ease",
-          }}
-        >
-          SMS History
-        </button>
+        {canHistory && (
+          <button
+            onClick={() => {
+              setActiveTab("history");
+              setError(null);
+            }}
+            style={{
+              background: activeTab === "history" ? "rgba(var(--rgb-ov), 0.12)" : "transparent",
+              border: activeTab === "history" ? "1px solid rgba(var(--rgb-ov), 0.2)" : "1px solid transparent",
+              color: activeTab === "history" ? "var(--c-ffffff)" : "var(--c-94a3b8)",
+              borderRadius: 6,
+              padding: "6px 14px",
+              fontSize: 13,
+              fontWeight: activeTab === "history" ? 600 : 500,
+              cursor: "pointer",
+              transition: "all 120ms ease",
+            }}
+          >
+            SMS History
+          </button>
+        )}
       </div>
 
       {/* Alerts */}
@@ -450,13 +477,15 @@ export default function SmsPage() {
                 border: "1px solid var(--c-27272e)",
               }}
             >
-              <button
-                className={`button ${sendSubMode === "members" ? "" : "ghost"}`}
-                onClick={() => setSendSubMode("members")}
-                style={{ fontSize: 13, padding: "6px 14px", borderRadius: 6, fontWeight: sendSubMode === "members" ? 600 : 500 }}
-              >
-                Select Gym Members
-              </button>
+              {canBulk && (
+                <button
+                  className={`button ${sendSubMode === "members" ? "" : "ghost"}`}
+                  onClick={() => setSendSubMode("members")}
+                  style={{ fontSize: 13, padding: "6px 14px", borderRadius: 6, fontWeight: sendSubMode === "members" ? 600 : 500 }}
+                >
+                  Select Gym Members
+                </button>
+              )}
               <button
                 className={`button ${sendSubMode === "single" ? "" : "ghost"}`}
                 onClick={() => setSendSubMode("single")}
@@ -464,13 +493,15 @@ export default function SmsPage() {
               >
                 Single Number
               </button>
-              <button
-                className={`button ${sendSubMode === "bulk" ? "" : "ghost"}`}
-                onClick={() => setSendSubMode("bulk")}
-                style={{ fontSize: 13, padding: "6px 14px", borderRadius: 6, fontWeight: sendSubMode === "bulk" ? 600 : 500 }}
-              >
-                Bulk Custom Numbers
-              </button>
+              {canBulk && (
+                <button
+                  className={`button ${sendSubMode === "bulk" ? "" : "ghost"}`}
+                  onClick={() => setSendSubMode("bulk")}
+                  style={{ fontSize: 13, padding: "6px 14px", borderRadius: 6, fontWeight: sendSubMode === "bulk" ? 600 : 500 }}
+                >
+                  Bulk Custom Numbers
+                </button>
+              )}
             </div>
           </div>
 
@@ -510,6 +541,39 @@ export default function SmsPage() {
                   onChange={(e) => setMemberSearch(e.target.value)}
                   style={{ background: "var(--c-0c0c0e)", borderColor: "var(--c-27272e)" }}
                 />
+
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+                  <select
+                    className="input"
+                    value={pickStatus}
+                    onChange={(e) => setPickStatus(e.target.value)}
+                    title="Member status"
+                    style={{ background: "var(--c-0c0c0e)", borderColor: "var(--c-27272e)" }}
+                  >
+                    <option value="all">All statuses</option>
+                    <option value="active">Active only</option>
+                    <option value="inactive">Inactive only</option>
+                    <option value="frozen">Frozen only</option>
+                    <option value="pending">Pending only</option>
+                  </select>
+                  <select
+                    className="input"
+                    value={pickService}
+                    onChange={(e) => setPickService(e.target.value)}
+                    title="Membership plan"
+                    style={{ background: "var(--c-0c0c0e)", borderColor: "var(--c-27272e)" }}
+                  >
+                    <option value="all">All plans</option>
+                    {pickServices.map((sv) => (
+                      <option key={sv.id} value={String(sv.id)}>
+                        {sv.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div style={{ fontSize: 11.5, color: "var(--c-94a3b8)" }}>
+                  {membersLoading ? "Loading…" : `${memberListForPick.length} member(s) match`} · "Select all" picks every match
+                </div>
 
                 <div
                   style={{

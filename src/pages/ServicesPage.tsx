@@ -1,3 +1,4 @@
+import { useAuth } from "../AuthContext";
 import { useEffect, useMemo, useState } from "react";
 import type {
   ServiceDto,
@@ -23,6 +24,7 @@ import ServiceModal from "../components/ServiceModal";
 import AdditionalServiceModal from "../components/AdditionalServiceModal";
 import UsageServiceModal from "../components/UsageServiceModal";
 import CatalogDeleteModal from "../components/CatalogDeleteModal";
+import PriceHistoryModal from "../components/PriceHistoryModal";
 import { serviceUpdate, usageServiceUpdate, additionalServiceUpdate } from "../api/tauri";
 import DiscountsTab from "../components/DiscountsTab";
 import { Badge } from "../components/ui/PageKit";
@@ -60,6 +62,17 @@ const usageCategories: { id: "all" | UsageServiceCategory; label: string }[] = [
 ];
 
 export default function ServicesPage() {
+  // Only admins (or whoever an admin granted it) change the catalogue; the backend
+  // refuses the changes for anyone else too.
+  const { can } = useAuth();
+  const canCreate = can("services.create");
+  const canEdit = can("services.edit");
+  const canDelete = can("services.delete");
+  const [priceHistoryFor, setPriceHistoryFor] = useState<{
+    itemType: "service" | "additional_service" | "usage_service";
+    itemId: number;
+    name: string;
+  } | null>(null);
   const addonSubscriptionsEnabled = useAddonSubscriptions();
   const [activeTab, setActiveTab] = useState<"memberships" | "addons" | "daily_passes" | "discounts">("memberships");
   const currentTab = !addonSubscriptionsEnabled && activeTab === "addons" ? "memberships" : activeTab;
@@ -360,7 +373,7 @@ export default function ServicesPage() {
           </button>
         </div>
 
-        {currentTab === "memberships" ? (
+        {!canCreate ? null : currentTab === "memberships" ? (
           <button
             className="button"
             onClick={() => {
@@ -569,21 +582,32 @@ export default function ServicesPage() {
                           <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
                             <button
                               className="button ghost"
-                              onClick={() => {
-                                setEditing(s);
-                                setOpenModal(true);
-                              }}
+                              onClick={() => setPriceHistoryFor({ itemType: "service", itemId: s.id, name: s.name })}
                               style={{ fontSize: 12, padding: "4px 10px" }}
                             >
-                              Edit
+                              Price history
                             </button>
-                            <button
-                              className="button ghost"
-                              onClick={() => setConfirmDelete(s.id)}
-                              style={{ fontSize: 12, padding: "4px 10px", color: "var(--c-f87171)" }}
-                            >
-                              Delete
-                            </button>
+                            {canEdit && (
+                              <button
+                                className="button ghost"
+                                onClick={() => {
+                                  setEditing(s);
+                                  setOpenModal(true);
+                                }}
+                                style={{ fontSize: 12, padding: "4px 10px" }}
+                              >
+                                Edit
+                              </button>
+                            )}
+                            {canDelete && (
+                              <button
+                                className="button ghost"
+                                onClick={() => setConfirmDelete(s.id)}
+                                style={{ fontSize: 12, padding: "4px 10px", color: "var(--c-f87171)" }}
+                              >
+                                Delete
+                              </button>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -821,21 +845,32 @@ export default function ServicesPage() {
                             <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
                               <button
                                 className="button ghost"
-                                onClick={() => {
-                                  setEditingAddon(ads);
-                                  setOpenAddonModal(true);
-                                }}
+                                onClick={() => setPriceHistoryFor({ itemType: "additional_service", itemId: ads.id, name: ads.name })}
                                 style={{ fontSize: 12, padding: "4px 10px" }}
                               >
-                                Edit
+                                Price history
                               </button>
-                              <button
-                                className="button ghost"
-                                onClick={() => setConfirmDeleteAddon(ads.id)}
-                                style={{ fontSize: 12, padding: "4px 10px", color: "var(--c-f87171)" }}
-                              >
-                                Delete
-                              </button>
+                              {canEdit && (
+                                <button
+                                  className="button ghost"
+                                  onClick={() => {
+                                    setEditingAddon(ads);
+                                    setOpenAddonModal(true);
+                                  }}
+                                  style={{ fontSize: 12, padding: "4px 10px" }}
+                                >
+                                  Edit
+                                </button>
+                              )}
+                              {canDelete && (
+                                <button
+                                  className="button ghost"
+                                  onClick={() => setConfirmDeleteAddon(ads.id)}
+                                  style={{ fontSize: 12, padding: "4px 10px", color: "var(--c-f87171)" }}
+                                >
+                                  Delete
+                                </button>
+                              )}
                             </div>
                           </td>
                         </tr>
@@ -1049,21 +1084,32 @@ export default function ServicesPage() {
                             <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
                               <button
                                 className="button ghost"
-                                onClick={() => {
-                                  setEditingUsage(usg);
-                                  setOpenUsageModal(true);
-                                }}
+                                onClick={() => setPriceHistoryFor({ itemType: "usage_service", itemId: usg.id, name: usg.name })}
                                 style={{ fontSize: 12, padding: "4px 10px" }}
                               >
-                                Edit
+                                Price history
                               </button>
-                              <button
-                                className="button ghost"
-                                onClick={() => setConfirmDeleteUsage(usg.id)}
-                                style={{ fontSize: 12, padding: "4px 10px", color: "var(--c-f87171)" }}
-                              >
-                                Delete
-                              </button>
+                              {canEdit && (
+                                <button
+                                  className="button ghost"
+                                  onClick={() => {
+                                    setEditingUsage(usg);
+                                    setOpenUsageModal(true);
+                                  }}
+                                  style={{ fontSize: 12, padding: "4px 10px" }}
+                                >
+                                  Edit
+                                </button>
+                              )}
+                              {canDelete && (
+                                <button
+                                  className="button ghost"
+                                  onClick={() => setConfirmDeleteUsage(usg.id)}
+                                  style={{ fontSize: 12, padding: "4px 10px", color: "var(--c-f87171)" }}
+                                >
+                                  Delete
+                                </button>
+                              )}
                             </div>
                           </td>
                         </tr>
@@ -1192,6 +1238,14 @@ export default function ServicesPage() {
             });
             loadAddons();
           }}
+        />
+      )}
+      {priceHistoryFor && (
+        <PriceHistoryModal
+          itemType={priceHistoryFor.itemType}
+          itemId={priceHistoryFor.itemId}
+          name={priceHistoryFor.name}
+          onClose={() => setPriceHistoryFor(null)}
         />
       )}
     </div>

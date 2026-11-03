@@ -14,6 +14,7 @@ pub async fn api_sync_trigger(svc: State<'_, ServiceContext>) -> Result<SyncResu
 /// Sends everything to the website again, for a website that lost or never had it.
 #[tauri::command]
 pub async fn api_sync_resend_all(svc: State<'_, ServiceContext>) -> Result<(), ApiError> {
+    crate::api::error::require_perm(&svc, "settings.sync")?;
     reset_for_new_site(&svc.repo.pool)
         .await
         .map_err(|e| ApiError::Database(format!("Failed to queue everything again: {}", e)))?;
@@ -67,6 +68,7 @@ pub async fn api_sync_status(
 pub async fn api_sync_test_connection(
     svc: State<'_, ServiceContext>,
 ) -> Result<SyncConnectionTestResult, ApiError> {
+    crate::api::error::require_perm(&svc, "settings.sync")?;
     test_connection(&svc.repo).await.map_err(ApiError::from)
 }
 
@@ -94,6 +96,7 @@ pub async fn api_sync_config_update(
     api_url: Option<String>,
     api_key: Option<String>,
 ) -> Result<(), ApiError> {
+    crate::api::error::require_perm(&svc, "settings.sync")?;
     log::info!("Updating sync config: enabled={}", enabled);
     log::info!(
         "[SYNC] api_sync_config_update input: has_api_url={}, has_api_key={}, api_url_len={}, api_key_len={}",

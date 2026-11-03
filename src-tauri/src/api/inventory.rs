@@ -1,7 +1,7 @@
 use chrono::{DateTime, Utc};
 use tauri::State;
 
-use super::error::{require_staff_manager, ApiError};
+use super::error::ApiError;
 use crate::service::audit;
 use crate::service::inventory::{
     self as inv, Actor, AssignInput, AssignmentDto, CountDto, HolderDto, HoldingDto, InventoryError,
@@ -100,7 +100,12 @@ pub async fn api_inventory_counts(
     svc: State<'_, ServiceContext>,
     filter: Option<ListFilter>,
 ) -> Result<Vec<CountDto>, ApiError> {
-    let f = scope(&svc, filter.unwrap_or_default())?;
+    let mut f = scope(&svc, filter.unwrap_or_default())?;
+    // Stock reports carry sale amounts. Without the sales permission a person sees
+    // only their own reports (what they owe), as a receptionist always has.
+    if !svc.has_perm("inventory.sales.view") {
+        f.user_id = Some(actor(&svc)?.user_id);
+    }
     Ok(inv::list_counts(&svc.repo.pool, &f).await?)
 }
 
@@ -119,14 +124,14 @@ pub async fn api_inventory_sales(
     start_date: Option<DateTime<Utc>>,
     end_date: Option<DateTime<Utc>>,
 ) -> Result<Vec<ItemSalesDto>, ApiError> {
-    require_staff_manager(&svc)?;
+    crate::api::error::require_perm(&svc, "inventory.sales.view")?;
     Ok(inv::sales_by_item(&svc.repo.pool, start_date, end_date).await?)
 }
 
 /// Replays the ledger against the balances; an empty list means it all adds up.
 #[tauri::command]
 pub async fn api_inventory_verify(svc: State<'_, ServiceContext>) -> Result<Vec<String>, ApiError> {
-    require_staff_manager(&svc)?;
+    crate::api::error::require_perm(&svc, "inventory.manage")?;
     Ok(inv::verify(&svc.repo.pool).await?)
 }
 

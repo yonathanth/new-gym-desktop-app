@@ -1,5 +1,5 @@
-import { createContext, useContext, useState, type ReactNode } from "react";
-import { userAuthenticate, userSignOut, type UserDto } from "./api/tauri";
+import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
+import { sessionPermissions, userAuthenticate, userSignOut, type UserDto } from "./api/tauri";
 
 interface AuthContextType {
   currentUser: UserDto | null;
@@ -10,6 +10,13 @@ interface AuthContextType {
   isSupervisor: boolean;
   /** Admin or supervisor: may open the staff screen and manage non-admin accounts. */
   canManageStaff: boolean;
+  /**
+   * Whether the signed-in person holds a permission (role default plus an admin's
+   * grants and denies). Only decides what the screens show; the commands check again.
+   */
+  can: (key: string) => boolean;
+  /** Re-reads the permissions, e.g. after the role of the signed-in account changed. */
+  refreshPermissions: () => Promise<void>;
   login: (username: string, pin: string) => Promise<UserDto>;
   logout: () => void;
   setCurrentUser: (user: UserDto | null) => void;
@@ -28,6 +35,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return null;
     }
   });
+  const [permissions, setPermissions] = useState<Set<string>>(new Set());
 
   const setCurrentUser = (user: UserDto | null) => {
     setCurrentUserState(user);
@@ -39,6 +47,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
     } catch {}
   };
+
+  const refreshPermissions = useCallback(async () => {
+    try {
+      setPermissions(new Set(await sessionPermissions()));
+    } catch {
+      setPermissions(new Set());
+    }
+  }, []);
+
+  // Whenever the person at the till changes, ask the backend what they may do.
+  useEffect(() => {
+    if (currentUser) {
+      void refreshPermissions();
+    } else {
+      setPermissions(new Set());
+    }
+  }, [currentUser?.id, currentUser?.role, refreshPermissions]);
 
   const login = async (username: string, pin: string): Promise<UserDto> => {
     const user = await userAuthenticate({ username, pin });
@@ -59,6 +84,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const isManager = currentUser?.role === "admin";
   const isSupervisor = currentUser?.role === "supervisor";
   const canManageStaff = isManager || isSupervisor;
+  const can = useCallback(
+    (key: string) => isManager || permissions.has(key),
+    [isManager, permissions],
+  );
 
   return (
     <AuthContext.Provider
@@ -68,6 +97,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         isManager,
         isSupervisor,
         canManageStaff,
+        can,
+        refreshPermissions,
         login,
         logout,
         setCurrentUser,

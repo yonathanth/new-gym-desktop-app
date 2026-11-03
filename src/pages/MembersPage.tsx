@@ -1,3 +1,4 @@
+import { useAuth } from "../AuthContext";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   memberCounts,
@@ -44,6 +45,19 @@ import {
 type StatusFilter = "all" | "active" | "inactive" | "frozen" | "pending";
 
 export default function MembersPage() {
+  // Member totals are a business figure; the cards still work as status filters.
+  const { can } = useAuth();
+  const canStats = can("members.stats.view");
+  const canDetail = can("members.detail.view");
+  // Whether a row's Actions menu would hold anything for this person. Each action is
+  // admin/supervisor by default and checked again by the backend.
+  const rowHasActions = (status: string) =>
+    canDetail ||
+    (status === "pending" && can("members.status")) ||
+    ((status === "active" || status === "frozen") && can("members.renew")) ||
+    (status === "active" && (can("members.override") || can("members.freeze") || can("members.status"))) ||
+    (status === "frozen" && (can("members.freeze") || can("members.status"))) ||
+    (status === "inactive" && can("members.status"));
   const { terminalSelected: terminalActive } = useActiveAccessDevice();
   // Status modals offered trainer add-ons and registration fees regardless of
   // whether those features were switched on, so a gym that does not sell training
@@ -142,6 +156,7 @@ export default function MembersPage() {
   const calendar = useMemo(() => ({ calendar: mode as "gc" | "et" }), [mode]);
 
   const fetchCounts = async () => {
+    if (!canStats) return;
     try {
       const c = await memberCounts();
       setCounts(c);
@@ -309,7 +324,7 @@ export default function MembersPage() {
       >
         <SummaryCard
           label="Total"
-          value={counts?.total ?? 0}
+          value={canStats ? counts?.total ?? 0 : "—"}
           active={status === "all"}
           onClick={() => {
             setStatus("all");
@@ -318,7 +333,7 @@ export default function MembersPage() {
         />
         <SummaryCard
           label="Active"
-          value={counts?.active ?? 0}
+          value={canStats ? counts?.active ?? 0 : "—"}
           active={status === "active"}
           accent="var(--c-ffffff)"
           onClick={() => {
@@ -328,7 +343,7 @@ export default function MembersPage() {
         />
         <SummaryCard
           label="Pending"
-          value={counts?.pending ?? 0}
+          value={canStats ? counts?.pending ?? 0 : "—"}
           active={status === "pending"}
           accent="var(--c-fbbf24)"
           onClick={() => {
@@ -338,7 +353,7 @@ export default function MembersPage() {
         />
         <SummaryCard
           label="Frozen"
-          value={counts?.frozen ?? 0}
+          value={canStats ? counts?.frozen ?? 0 : "—"}
           active={status === "frozen"}
           accent="var(--c-38bdf8)"
           onClick={() => {
@@ -348,7 +363,7 @@ export default function MembersPage() {
         />
         <SummaryCard
           label="Inactive"
-          value={counts?.inactive ?? 0}
+          value={canStats ? counts?.inactive ?? 0 : "—"}
           active={status === "inactive"}
           accent="var(--c-94a3b8)"
           onClick={() => {
@@ -579,6 +594,7 @@ export default function MembersPage() {
                       ) {
                         return;
                       }
+                      if (!canDetail) return;
                       window.dispatchEvent(
                         new CustomEvent("app:navigate", {
                           detail: { route: "member_detail", id: m.id },
@@ -671,6 +687,7 @@ export default function MembersPage() {
                         )}
                       </td>
                       <td style={{ padding: "12px 14px", textAlign: "right" }}>
+                        {rowHasActions(m.status) && (
                         <div style={{ position: "relative", display: "inline-block" }}>
                           <button
                             data-row-action
@@ -706,70 +723,80 @@ export default function MembersPage() {
                                 overflow: "hidden",
                               }}
                             >
-                              <MenuBtn
-                                onClick={() => {
-                                  setMenuFor(null);
-                                  window.dispatchEvent(
-                                    new CustomEvent("app:navigate", {
-                                      detail: { route: "member_detail", id: m.id },
-                                    })
-                                  );
-                                }}
-                              >
-                                View Details
-                              </MenuBtn>
+                              {canDetail && (
+                                <MenuBtn
+                                  onClick={() => {
+                                    setMenuFor(null);
+                                    window.dispatchEvent(
+                                      new CustomEvent("app:navigate", {
+                                        detail: { route: "member_detail", id: m.id },
+                                      })
+                                    );
+                                  }}
+                                >
+                                  View Details
+                                </MenuBtn>
+                              )}
 
                               {m.status === "pending" && (
                                 <>
-                                  <MenuBtn
-                                    onClick={async () => {
-                                      let trainerAddOnAmount = "0";
-                                      try {
-                                        const s = await settingsGet();
-                                        trainerAddOnAmount = String(s.trainer_add_on_default_amount ?? 0);
-                                      } catch {
-                                        trainerAddOnAmount = "0";
-                                      }
-                                      // Charge once: if registration already booked it,
-                                      // this activation must not book it again.
-                                      let alreadyPaid: MemberSubscriptionPayment | null = null;
-                                      try {
-                                        alreadyPaid = await memberSubscriptionPayment(m.id);
-                                      } catch {
-                                        alreadyPaid = null;
-                                      }
-                                      setFieldsConfig(getMemberFieldsConfig());
-                                      const full = await memberGetById(m.id).catch(() => null);
-                                      setChargeDiscount(null);
-                                      setShowActivate({
-                                        serviceId: full?.service_id ?? null,
-                                        memberId: m.id,
-                                        date: mode === "gc" ? new Date().toISOString().slice(0, 10) : formatDateForInput(new Date(), calendar),
-                                        paymentMethodId: "",
-                                        includesTrainer: false,
-                                        trainerAddOnAmount,
-                                        // Default follows the books, not a guess.
-                                        recordPayment: !alreadyPaid?.recorded,
-                                        alreadyPaid,
-                                      });
-                                    }}
-                                  >
-                                    Activate Member
-                                  </MenuBtn>
-                                  <MenuBtn
-                                    onClick={async () => {
-                                      await deactivateMember(m.id, { reason: "" });
-                                      setMenuFor(null);
-                                      fetchCounts();
-                                      fetchList();
-                                    }}
-                                  >
-                                    Deactivate
-                                  </MenuBtn>
+                                  {can("members.status") && (
+                                    <MenuBtn
+                                      onClick={async () => {
+                                        let trainerAddOnAmount = "0";
+                                        try {
+                                          const s = await settingsGet();
+                                          trainerAddOnAmount = String(s.trainer_add_on_default_amount ?? 0);
+                                        } catch {
+                                          trainerAddOnAmount = "0";
+                                        }
+                                        // Charge once: if registration already booked it,
+                                        // this activation must not book it again.
+                                        let alreadyPaid: MemberSubscriptionPayment | null = null;
+                                        try {
+                                          alreadyPaid = await memberSubscriptionPayment(m.id);
+                                        } catch {
+                                          alreadyPaid = null;
+                                        }
+                                        setFieldsConfig(getMemberFieldsConfig());
+                                        const full = await memberGetById(m.id).catch(() => null);
+                                        setChargeDiscount(null);
+                                        setShowActivate({
+                                          serviceId: full?.service_id ?? null,
+                                          memberId: m.id,
+                                          date: mode === "gc" ? new Date().toISOString().slice(0, 10) : formatDateForInput(new Date(), calendar),
+                                          paymentMethodId: "",
+                                          includesTrainer: false,
+                                          trainerAddOnAmount,
+                                          // Default follows the books, not a guess.
+                                          recordPayment: !alreadyPaid?.recorded,
+                                          alreadyPaid,
+                                        });
+                                      }}
+                                    >
+                                      Activate Member
+                                    </MenuBtn>
+                                  )}
+                                  {can("members.status") && (
+                                    <MenuBtn
+                                      onClick={async () => {
+                                        try {
+                                          await deactivateMember(m.id, { reason: "" });
+                                        } catch (e: any) {
+                                          alert(e?.message || "Could not deactivate this member");
+                                        }
+                                        setMenuFor(null);
+                                        fetchCounts();
+                                        fetchList();
+                                      }}
+                                    >
+                                      Deactivate
+                                    </MenuBtn>
+                                  )}
                                 </>
                               )}
 
-                              {(m.status === "active" || m.status === "frozen") && (
+                              {(m.status === "active" || m.status === "frozen") && can("members.renew") && (
                                 <MenuBtn
                                   onClick={() => {
                                     setRenewAheadFor(m.id);
@@ -782,64 +809,82 @@ export default function MembersPage() {
 
                               {m.status === "active" && (
                                 <>
-                                  <MenuBtn
-                                    onClick={() => {
-                                      setChangePlanFor(m.id);
-                                      setMenuFor(null);
-                                    }}
-                                  >
-                                    Change Plan
-                                  </MenuBtn>
-                                  <MenuBtn
-                                    onClick={() => {
-                                      setShowFreeze({
-                                        id: m.id,
-                                        full_name: m.full_name,
-                                      });
-                                      setMenuFor(null);
-                                    }}
-                                  >
-                                    Freeze Membership
-                                  </MenuBtn>
-                                  <MenuBtn
-                                    onClick={async () => {
-                                      await deactivateMember(m.id, { reason: "" });
-                                      setMenuFor(null);
-                                      fetchCounts();
-                                      fetchList();
-                                    }}
-                                  >
-                                    Deactivate
-                                  </MenuBtn>
+                                  {can("members.override") && (
+                                    <MenuBtn
+                                      onClick={() => {
+                                        setChangePlanFor(m.id);
+                                        setMenuFor(null);
+                                      }}
+                                    >
+                                      Change Plan
+                                    </MenuBtn>
+                                  )}
+                                  {can("members.freeze") && (
+                                    <MenuBtn
+                                      onClick={() => {
+                                        setShowFreeze({
+                                          id: m.id,
+                                          full_name: m.full_name,
+                                        });
+                                        setMenuFor(null);
+                                      }}
+                                    >
+                                      Freeze Membership
+                                    </MenuBtn>
+                                  )}
+                                  {can("members.status") && (
+                                    <MenuBtn
+                                      onClick={async () => {
+                                        try {
+                                          await deactivateMember(m.id, { reason: "" });
+                                        } catch (e: any) {
+                                          alert(e?.message || "Could not deactivate this member");
+                                        }
+                                        setMenuFor(null);
+                                        fetchCounts();
+                                        fetchList();
+                                      }}
+                                    >
+                                      Deactivate
+                                    </MenuBtn>
+                                  )}
                                 </>
                               )}
 
                               {m.status === "frozen" && (
                                 <>
-                                  <MenuBtn
-                                    onClick={() =>
-                                      setShowUnfreeze({
-                                        memberId: m.id,
-                                        fullName: m.full_name,
-                                      })
-                                    }
-                                  >
-                                    Unfreeze Member
-                                  </MenuBtn>
-                                  <MenuBtn
-                                    onClick={async () => {
-                                      await deactivateMember(m.id, { reason: "" });
-                                      setMenuFor(null);
-                                      fetchCounts();
-                                      fetchList();
-                                    }}
-                                  >
-                                    Deactivate
-                                  </MenuBtn>
+                                  {can("members.freeze") && (
+                                    <MenuBtn
+                                      onClick={() =>
+                                        setShowUnfreeze({
+                                          memberId: m.id,
+                                          fullName: m.full_name,
+                                        })
+                                      }
+                                    >
+                                      Unfreeze Member
+                                    </MenuBtn>
+                                  )}
+                                  {can("members.status") && (
+                                    <MenuBtn
+                                      onClick={async () => {
+                                        try {
+                                          await deactivateMember(m.id, { reason: "" });
+                                        } catch (e: any) {
+                                          alert(e?.message || "Could not deactivate this member");
+                                        }
+                                        setMenuFor(null);
+                                        fetchCounts();
+                                        fetchList();
+                                      }}
+                                    >
+                                      Deactivate
+                                    </MenuBtn>
+                                  )}
                                 </>
                               )}
 
-                              {m.status === "inactive" && (
+                              {m.status === "inactive" && can("members.status") && (
                                 <MenuBtn
                                   onClick={async () => {
                                     const [svcs, full, settings] = await Promise.all([
@@ -871,6 +916,7 @@ export default function MembersPage() {
                             </div>
                           )}
                         </div>
+                        )}
                       </td>
                     </tr>
                   );
@@ -1346,7 +1392,7 @@ function SummaryCard({
   onClick,
 }: {
   label: string;
-  value: number;
+  value: number | string;
   active?: boolean;
   accent?: string;
   onClick?: () => void;

@@ -1,5 +1,4 @@
 use crate::api::error::ApiError;
-use crate::api::error::require_staff_manager;
 use crate::service::device_sync::{
     queue_enrollment, queue_subject_sync, reconcile_all, request_unlock, DeviceSyncError,
     ReconcileResult,
@@ -354,7 +353,7 @@ pub async fn api_device_cancel_enrollment(
 pub async fn api_device_clear_queue(
     svc: State<'_, ServiceContext>,
 ) -> Result<i64, ApiError> {
-    require_staff_manager(&svc)?;
+    crate::api::error::require_perm(&svc, "devices.queue.manage")?;
     let Some(terminal) = crate::repository::device::get_primary(&svc.repo.pool)
         .await
         .map_err(|e| ApiError::Database(e.to_string()))?
@@ -377,7 +376,7 @@ pub async fn api_device_set_sync_paused(
     svc: State<'_, ServiceContext>,
     paused: bool,
 ) -> Result<bool, ApiError> {
-    require_staff_manager(&svc)?;
+    crate::api::error::require_perm(&svc, "devices.queue.manage")?;
     let Some(terminal) = crate::repository::device::get_primary(&svc.repo.pool)
         .await
         .map_err(|e| ApiError::Database(e.to_string()))?
@@ -880,6 +879,7 @@ pub async fn api_device_on_device_subject_ids(
 pub async fn api_device_relink_all(
     svc: State<'_, ServiceContext>,
 ) -> Result<crate::service::device_relink::RelinkResult, ApiError> {
+    crate::api::error::require_perm(&svc, "devices.configure")?;
     use crate::service::device_relink::{relink_all, RelinkError};
     let result = relink_all(&svc.repo).await.map_err(|e| match e {
         RelinkError::NotConfigured(m) => ApiError::Validation(m),
