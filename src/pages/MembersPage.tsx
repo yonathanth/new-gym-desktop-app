@@ -41,6 +41,8 @@ import {
   useDeviceBiometrics,
   useDeviceOnDeviceIds,
 } from "../utils/accessDevice";
+import { useSmsOptions } from "../hooks/useSmsOptions";
+import ConfirmModal from "../components/ConfirmModal";
 
 type StatusFilter = "all" | "active" | "inactive" | "frozen" | "pending";
 
@@ -124,6 +126,28 @@ export default function MembersPage() {
     /** The member's plan, for pricing a discount on the charge. */
     serviceId: number | null;
   }>(null);
+  const smsOptions = useSmsOptions();
+  // Deactivating someone who still has paid days left is easy to do by mistake.
+  const [confirmDeactivate, setConfirmDeactivate] = useState<null | { id: number; name: string; days: number }>(null);
+  const deactivateNow = async (id: number) => {
+    setMenuFor(null);
+    try {
+      await deactivateMember(id, { reason: "" });
+    } catch (e) {
+      // e.g. a renewal paid ahead must be cancelled first
+      window.alert((e as { message?: string })?.message || "Could not deactivate this member.");
+    }
+    fetchCounts();
+    fetchList();
+  };
+  const requestDeactivate = (m: MemberSummaryDto) => {
+    if ((m.status === "active" || m.status === "frozen") && m.due > 3) {
+      setMenuFor(null);
+      setConfirmDeactivate({ id: m.id, name: m.full_name.trim(), days: m.due });
+    } else {
+      void deactivateNow(m.id);
+    }
+  };
   const [showReactivate, setShowReactivate] = useState<null | {
     memberId: number;
     serviceId: number | null;
@@ -778,18 +802,7 @@ export default function MembersPage() {
                                     </MenuBtn>
                                   )}
                                   {can("members.status") && (
-                                    <MenuBtn
-                                      onClick={async () => {
-                                        try {
-                                          await deactivateMember(m.id, { reason: "" });
-                                        } catch (e: any) {
-                                          alert(e?.message || "Could not deactivate this member");
-                                        }
-                                        setMenuFor(null);
-                                        fetchCounts();
-                                        fetchList();
-                                      }}
-                                    >
+                                    <MenuBtn                                      onClick={() => requestDeactivate(m)}                                    >
                                       Deactivate
                                     </MenuBtn>
                                   )}
@@ -833,18 +846,7 @@ export default function MembersPage() {
                                     </MenuBtn>
                                   )}
                                   {can("members.status") && (
-                                    <MenuBtn
-                                      onClick={async () => {
-                                        try {
-                                          await deactivateMember(m.id, { reason: "" });
-                                        } catch (e: any) {
-                                          alert(e?.message || "Could not deactivate this member");
-                                        }
-                                        setMenuFor(null);
-                                        fetchCounts();
-                                        fetchList();
-                                      }}
-                                    >
+                                    <MenuBtn                                      onClick={() => requestDeactivate(m)}                                    >
                                       Deactivate
                                     </MenuBtn>
                                   )}
@@ -866,18 +868,7 @@ export default function MembersPage() {
                                     </MenuBtn>
                                   )}
                                   {can("members.status") && (
-                                    <MenuBtn
-                                      onClick={async () => {
-                                        try {
-                                          await deactivateMember(m.id, { reason: "" });
-                                        } catch (e: any) {
-                                          alert(e?.message || "Could not deactivate this member");
-                                        }
-                                        setMenuFor(null);
-                                        fetchCounts();
-                                        fetchList();
-                                      }}
-                                    >
+                                    <MenuBtn                                      onClick={() => requestDeactivate(m)}                                    >
                                       Deactivate
                                     </MenuBtn>
                                   )}
@@ -904,7 +895,7 @@ export default function MembersPage() {
                                       date: mode === "gc" ? new Date().toISOString().slice(0, 10) : formatDateForInput(new Date(), calendar),
                                       services: solo,
                                       paymentMethodId: "",
-                                      sendThankYouSms: false,
+                                      sendThankYouSms: smsOptions.thankYou,
                                       includesTrainer: false,
                                       trainerAddOnAmount,
                                     });
@@ -1188,7 +1179,7 @@ export default function MembersPage() {
                 discount_code: chargeDiscount?.discount_code ?? null,
                 discount_amount: chargeDiscount?.discount_amount ?? null,
               });
-              if (showReactivate.sendThankYouSms) {
+              if (smsOptions.thankYou && showReactivate.sendThankYouSms) {
                 try {
                   await smsSendRenewalThankYou(showReactivate.memberId);
                 } catch {}
@@ -1316,6 +1307,7 @@ export default function MembersPage() {
           </div>
           )}
 
+          {smsOptions.thankYou && (
           <div style={{ marginTop: 12, display: "flex", alignItems: "center", gap: 8 }}>
             <input
               id="send-thank-you-sms-reactivate"
@@ -1328,10 +1320,31 @@ export default function MembersPage() {
               Send thank-you SMS confirmation
             </label>
           </div>
+          )}
 
           {reactivateError && <div style={{ color: "var(--c-f87171)", fontSize: 13, marginTop: 6 }}>{reactivateError}</div>}
         </ActionModal>
       )}
+
+      <ConfirmModal
+        open={confirmDeactivate !== null}
+        title="Deactivate this member?"
+        message={
+          confirmDeactivate
+            ? `${confirmDeactivate.name} still has ${confirmDeactivate.days} days left on their membership. ` +
+              "Deactivating cancels the membership now; reactivating later starts a new plan, so these days are lost. Deactivate anyway?"
+            : ""
+        }
+        confirmLabel="Deactivate anyway"
+        cancelLabel="Keep active"
+        danger
+        onConfirm={() => {
+          const target = confirmDeactivate;
+          setConfirmDeactivate(null);
+          if (target) void deactivateNow(target.id);
+        }}
+        onClose={() => setConfirmDeactivate(null)}
+      />
 
       {showFreeze && (
         <MemberFreezeModal

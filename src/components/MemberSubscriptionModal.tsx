@@ -185,6 +185,10 @@ export default function MemberSubscriptionModal({
       setError("This add-on has no variant on sale. Add one on the Services page.");
       return;
     }
+    if (pricePaid > 0 && !paymentMethodId) {
+      setError("Choose how the customer paid.");
+      return;
+    }
 
     setLoading(true);
     setError(null);

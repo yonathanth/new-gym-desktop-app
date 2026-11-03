@@ -1,5 +1,8 @@
 import type { InventoryUnits, QtyInput } from "../api/tauri";
 
+// Turns the inventory screens (menu item, pending count, page, Reports sales table) on or off.
+export const INVENTORY_ENABLED = true;
+
 /*
  * Packs and units on screen. These mirror service/inventory_units.rs so a preview
  * matches what is booked; the backend still checks and prices everything itself.

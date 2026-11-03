@@ -1,4 +1,4 @@
--- Keeps the history triggers from 0072 and 0073 quiet during a backup restore.
+-- Keeps the history triggers from 0082 and 0083 quiet during a backup restore.
 --
 -- A restore re-inserts every row inside one transaction, and those rows already carry
 -- their history in the backup: recording them again would duplicate price history and
@@ -6,7 +6,7 @@
 -- (the restore adds it and removes it before committing) the triggers do nothing.
 --
 -- Additive only: one new empty table, and the same triggers recreated with that check.
--- Dropping and recreating a trigger changes no data. 0072 and 0073 are left exactly as
+-- Dropping and recreating a trigger changes no data. 0082 and 0083 are left exactly as
 -- they were applied.
 CREATE TABLE IF NOT EXISTS history_pause (
   id INTEGER PRIMARY KEY CHECK (id = 1)

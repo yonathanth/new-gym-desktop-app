@@ -94,6 +94,8 @@ pub const RECORD_TABLES: &[&str] = &[
     "system_settings",
     "device_terminal",
     "notification",
+    // Who was assigned when each payment was made: the website pays revenue shares by it.
+    "payment_staff",
     // Inventory (protocol 4; see INVENTORY_TABLES).
     "inventory_item",
     "stock_balance",
@@ -121,13 +123,15 @@ const UNSENT_COLUMNS: &[(&str, &[&str])] = &[
             "clock_last_trusted_at",
             "sms_absence_last_run",
             "sms_inactive_last_run",
+            "sms_renewal_last_run",
+            "finance_start_date",
         ],
     ),
     ("device_terminal", &["comm_key", "last_roster_query_at", "roster_answer_started_at"]),
 ];
 
 /// Record tables keyed by something other than `id`.
-const RECORD_KEYS: &[(&str, &str)] = &[("member_queued_plan", "member_id")];
+const RECORD_KEYS: &[(&str, &str)] = &[("member_queued_plan", "member_id"), ("payment_staff", "transaction_id")];
 
 /// Record tables only some of whose rows are sent. A granted door scan is already an
 /// attendance row, and there is one per visit.

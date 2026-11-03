@@ -1,4 +1,3 @@
-import { useAuth } from "../AuthContext";
 import { useEffect, useMemo, useState } from "react";
 import type {
   ServiceDto,
@@ -29,6 +28,7 @@ import { serviceUpdate, usageServiceUpdate, additionalServiceUpdate } from "../a
 import DiscountsTab from "../components/DiscountsTab";
 import { Badge } from "../components/ui/PageKit";
 import { useAddonSubscriptions } from "../utils/addonSubscriptionsConfig";
+import { useAuth } from "../AuthContext";
 
 const membershipCategories = [
   "body building",

@@ -1,6 +1,13 @@
 import { useEffect, useState } from "react";
 import type { HealthMetricHistoryDto } from "../api/tauri";
 import { healthMetricGetHistory } from "../api/tauri";
+import { METRICS, toDisplay, type MetricKey } from "../utils/progressMetrics";
+
+/** Masses are stored in pounds and shown in kilograms. */
+function kg(key: MetricKey, v: number | null | undefined) {
+  const def = METRICS.find((m) => m.key === key);
+  return def ? toDisplay(def, v) : v;
+}
 
 export default function HealthMetricsHistory({
   memberId,
@@ -86,7 +93,7 @@ export default function HealthMetricsHistory({
                   {entry.weight != null && (
                     <div>
                       <span style={{ opacity: 0.7 }}>Weight: </span>
-                      <strong>{entry.weight} lbs</strong>
+                      <strong>{kg("weight", entry.weight)} kg</strong>
                     </div>
                   )}
                   {entry.bmi != null && (
@@ -104,19 +111,19 @@ export default function HealthMetricsHistory({
                   {entry.muscle_mass != null && (
                     <div>
                       <span style={{ opacity: 0.7 }}>Muscle Mass: </span>
-                      <strong>{entry.muscle_mass} lbs</strong>
+                      <strong>{kg("muscle_mass", entry.muscle_mass)} kg</strong>
                     </div>
                   )}
                   {entry.lean_body_mass != null && (
                     <div>
                       <span style={{ opacity: 0.7 }}>Lean Body Mass: </span>
-                      <strong>{entry.lean_body_mass} lbs</strong>
+                      <strong>{kg("lean_body_mass", entry.lean_body_mass)} kg</strong>
                     </div>
                   )}
                   {entry.bone_mass != null && (
                     <div>
                       <span style={{ opacity: 0.7 }}>Bone Mass: </span>
-                      <strong>{entry.bone_mass} lbs</strong>
+                      <strong>{kg("bone_mass", entry.bone_mass)} kg</strong>
                     </div>
                   )}
                   {entry.visceral_fat != null && (

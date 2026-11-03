@@ -20,6 +20,7 @@ import { useCalendar } from "../CalendarContext";
 import { useAuth } from "../AuthContext";
 import { formatDate } from "../utils/date";
 import { getMemberFieldsConfig } from "../utils/memberFieldsConfig";
+import { useSmsOptions } from "../hooks/useSmsOptions";
 
 interface Props {
   memberId: number;
@@ -56,7 +57,10 @@ export default function RenewAheadModal({ memberId, groupName, onClose, onDone }
   const [discount, setDiscount] = useState<CalculateDiscountResult | null>(null);
   const [includesTrainer, setIncludesTrainer] = useState(false);
   const [trainerAmount, setTrainerAmount] = useState("0");
+  const smsOptions = useSmsOptions();
   const [sendSms, setSendSms] = useState(false);
+  // Settings → SMS decides whether the box shows; when it does, it starts ticked.
+  useEffect(() => setSendSms(smsOptions.thankYou), [smsOptions.thankYou]);
   const [cancelReason, setCancelReason] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -118,7 +122,7 @@ export default function RenewAheadModal({ memberId, groupName, onClose, onDone }
         discount_code: discount?.discount_code ?? null,
         discount_amount: discount?.discount_amount ?? null,
       });
-      if (sendSms) {
+      if (smsOptions.thankYou && sendSms) {
         await smsSendRenewalThankYou(memberId).catch(() => {});
       }
       onDone();
@@ -324,6 +328,7 @@ export default function RenewAheadModal({ memberId, groupName, onClose, onDone }
               </div>
             )}
 
+            {smsOptions.thankYou && (
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
               <input
                 id="renew-ahead-sms"
@@ -336,6 +341,7 @@ export default function RenewAheadModal({ memberId, groupName, onClose, onDone }
                 Send thank-you SMS confirmation
               </label>
             </div>
+            )}
 
             <div style={{ fontSize: 13, fontWeight: 700, color: "var(--c-ffffff)", marginTop: 4 }}>
               To pay now: {charge.toLocaleString()} ETB

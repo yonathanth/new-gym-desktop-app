@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { discountUsage, type DiscountDto, type DiscountUsageDto } from "../api/tauri";
 import { useCalendar } from "../CalendarContext";
 import { formatDate } from "../utils/date";
+import FinanceFromTag from "./FinanceFromTag";
 
 const PAGE_SIZE = 10;
 
@@ -87,6 +88,7 @@ export default function DiscountUsageModal({ discount, onClose }: { discount: Di
               Code <span style={{ fontFamily: "monospace", color: "var(--c-e2e8f0)" }}>{discount.code}</span>. Counted from
               payments that used it; cancelled and refunded ones are left out.
             </p>
+            <FinanceFromTag style={{ marginTop: 6 }} />
           </div>
           <button type="button" className="button ghost" onClick={onClose} style={{ padding: "4px 8px", fontSize: 13 }}>
             ✕

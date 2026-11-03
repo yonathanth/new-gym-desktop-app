@@ -1,4 +1,3 @@
-import { useAuth } from "../AuthContext";
 import { useState, useEffect, useMemo } from "react";
 import type { DiscountDto } from "../api/tauri";
 import {
@@ -11,6 +10,7 @@ import { formatDate } from "../utils/date";
 import DiscountModal from "./DiscountModal";
 import DiscountDetailModal from "./DiscountDetailModal";
 import ConfirmModal from "./ConfirmModal";
+import { useAuth } from "../AuthContext";
 
 export default function DiscountsTab() {
   const { can } = useAuth();
@@ -391,6 +391,7 @@ export default function DiscountsTab() {
 
                     {/* Actions */}
                     <td style={{ padding: "12px 16px", textAlign: "right" }}>
+                      {(canEdit || canDelete) && (
                       <div style={{ display: "inline-flex", gap: 6 }}>
                         {canEdit && (
                           <button
@@ -434,6 +435,7 @@ export default function DiscountsTab() {
                           </button>
                         )}
                       </div>
+                      )}
                     </td>
                   </tr>
                 );
@@ -446,6 +448,7 @@ export default function DiscountsTab() {
       {/* Discount Detail Modal */}
       {selectedDiscount && (
         <DiscountDetailModal
+          canEdit={canEdit}
           open={Boolean(selectedDiscount)}
           discount={selectedDiscount}
           onClose={() => setSelectedDiscount(null)}

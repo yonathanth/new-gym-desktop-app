@@ -29,6 +29,10 @@ pub struct UserDto {
     pub role: String,
     pub created_at: String,
     pub updated_at: String,
+    /// Kept from signing in (and off the sign-in screen) by an admin or supervisor.
+    #[sqlx(default)]
+    #[serde(default)]
+    pub login_disabled: bool,
 }
 
 /// The public view of an account, for the sign-in picker.
@@ -190,7 +194,7 @@ pub async fn list_users(repo_ctx: &RepositoryContext) -> Result<Vec<UserDto>, Us
     ensure_default_accounts(repo_ctx).await?;
 
     let rows: Vec<UserDto> = sqlx::query_as(
-        "SELECT id, username, role, created_at, updated_at FROM app_user WHERE role != 'root' ORDER BY id ASC",
+        "SELECT id, username, role, created_at, updated_at, login_disabled FROM app_user WHERE role != 'root' ORDER BY id ASC",
     )
     .fetch_all(&repo_ctx.pool)
     .await?;
@@ -203,7 +207,7 @@ pub async fn list_all_users_root(repo_ctx: &RepositoryContext) -> Result<Vec<Use
     ensure_default_accounts(repo_ctx).await?;
 
     let rows: Vec<UserDto> = sqlx::query_as(
-        "SELECT id, username, role, created_at, updated_at FROM app_user ORDER BY id ASC",
+        "SELECT id, username, role, created_at, updated_at, login_disabled FROM app_user ORDER BY id ASC",
     )
     .fetch_all(&repo_ctx.pool)
     .await?;
@@ -213,7 +217,7 @@ pub async fn list_all_users_root(repo_ctx: &RepositoryContext) -> Result<Vec<Use
 
 pub async fn get_user_by_id(repo_ctx: &RepositoryContext, id: i64) -> Result<UserDto, UserError> {
     let row: Option<UserDto> = sqlx::query_as(
-        "SELECT id, username, role, created_at, updated_at FROM app_user WHERE id = ?",
+        "SELECT id, username, role, created_at, updated_at, login_disabled FROM app_user WHERE id = ?",
     )
     .bind(id)
     .fetch_optional(&repo_ctx.pool)
@@ -553,14 +557,14 @@ pub async fn authenticate(
         return Err(UserError::Validation("Username and PIN are required".into()));
     }
 
-    let row: Option<(i64, String, String, String, String, String)> = sqlx::query_as(
-        "SELECT id, username, pin, role, created_at, updated_at FROM app_user WHERE LOWER(username) = LOWER(?)",
+    let row: Option<(i64, String, String, String, String, String, bool)> = sqlx::query_as(
+        "SELECT id, username, pin, role, created_at, updated_at, login_disabled FROM app_user WHERE LOWER(username) = LOWER(?)",
     )
     .bind(username)
     .fetch_optional(&repo_ctx.pool)
     .await?;
 
-    let Some((id, uname, stored_pin, role, created_at, updated_at)) = row else {
+    let Some((id, uname, stored_pin, role, created_at, updated_at, login_disabled)) = row else {
         return Err(UserError::Unauthorized("Invalid username or PIN".into()));
     };
 
@@ -571,6 +575,12 @@ pub async fn authenticate(
     if argon2.verify_password(pin.as_bytes(), &parsed).is_err() {
         return Err(UserError::Unauthorized("Invalid username or PIN".into()));
     }
+    // Checked after the PIN, so only the account's holder learns it is blocked.
+    if login_disabled {
+        return Err(UserError::Unauthorized(
+            "This account is not allowed to sign in. Ask a manager or supervisor.".into(),
+        ));
+    }
 
     Ok(UserDto {
         id,
@@ -578,7 +588,44 @@ pub async fn authenticate(
         role,
         created_at,
         updated_at,
+        login_disabled,
     })
+}
+
+/// Whether `actor_role` may block or unblock an account with `target_role`: admins
+/// manage supervisors and staff, supervisors manage staff.
+pub fn may_set_sign_in(actor_role: &str, target_role: &str) -> bool {
+    match actor_role {
+        "admin" | "root" => matches!(target_role, "supervisor" | "staff"),
+        "supervisor" => target_role == "staff",
+        _ => false,
+    }
+}
+
+/// Allows or blocks an account's sign-in.
+pub async fn set_sign_in_allowed(
+    repo_ctx: &RepositoryContext,
+    actor_id: i64,
+    actor_role: &str,
+    target_id: i64,
+    allowed: bool,
+) -> Result<UserDto, UserError> {
+    let target = get_user_by_id(repo_ctx, target_id).await?;
+    if target.id == actor_id {
+        return Err(UserError::Validation("You cannot block your own account".into()));
+    }
+    if !may_set_sign_in(actor_role, &target.role) {
+        return Err(UserError::Unauthorized(match actor_role {
+            "supervisor" => "Supervisors can block staff accounts only".into(),
+            _ => "Admins can block supervisor and staff accounts only".into(),
+        }));
+    }
+    sqlx::query("UPDATE app_user SET login_disabled = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?")
+        .bind(!allowed)
+        .bind(target_id)
+        .execute(&repo_ctx.pool)
+        .await?;
+    get_user_by_id(repo_ctx, target_id).await
 }
 
 pub async fn update_self(
@@ -778,5 +825,52 @@ mod role_tests {
                 role
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod sign_in_block_tests {
+    use super::*;
+
+    fn block_on<F: std::future::Future>(fut: F) -> F::Output {
+        tokio::runtime::Runtime::new().expect("tokio runtime").block_on(fut)
+    }
+
+    #[test]
+    fn admins_block_supervisors_and_staff_supervisors_block_staff() {
+        assert!(may_set_sign_in("admin", "supervisor"));
+        assert!(may_set_sign_in("admin", "staff"));
+        assert!(!may_set_sign_in("admin", "admin"));
+        assert!(may_set_sign_in("supervisor", "staff"));
+        assert!(!may_set_sign_in("supervisor", "supervisor"));
+        assert!(!may_set_sign_in("supervisor", "admin"));
+        assert!(!may_set_sign_in("staff", "staff"));
+        assert!(!may_set_sign_in("admin", "root"));
+    }
+
+    #[test]
+    fn a_blocked_account_is_refused_and_can_be_allowed_again() {
+        block_on(async {
+            let ctx = RepositoryContext { pool: crate::db::test_pool().await };
+            ensure_default_accounts(&ctx).await.unwrap();
+            let boss = create_user(&ctx, CreateUserInput { username: "abel".into(), pin: "1234".into(), role: Some("admin".into()) })
+                .await
+                .unwrap();
+            let desk = create_user(&ctx, CreateUserInput { username: "desk2".into(), pin: "5678".into(), role: Some("staff".into()) })
+                .await
+                .unwrap();
+            let login = |name: &str, pin: &str| AuthenticateInput { username: name.into(), pin: pin.into() };
+
+            assert!(set_sign_in_allowed(&ctx, boss.id, "admin", boss.id, false).await.is_err(), "not yourself");
+            let blocked = set_sign_in_allowed(&ctx, boss.id, "admin", desk.id, false).await.unwrap();
+            assert!(blocked.login_disabled);
+            let err = authenticate(&ctx, login("desk2", "5678")).await.unwrap_err();
+            assert!(err.to_string().contains("not allowed to sign in"));
+            let listed = list_users(&ctx).await.unwrap();
+            assert!(listed.iter().find(|u| u.id == desk.id).unwrap().login_disabled, "shown as blocked to managers");
+
+            set_sign_in_allowed(&ctx, boss.id, "admin", desk.id, true).await.unwrap();
+            assert!(authenticate(&ctx, login("desk2", "5678")).await.is_ok());
+        });
     }
 }

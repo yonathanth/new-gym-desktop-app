@@ -11,6 +11,7 @@ import {
   userCreate,
   userUpdate,
   userDelete,
+  userSetSignInAllowed,
   userUpdateSelf,
   isDefaultAccount,
   isDefaultAdmin,
@@ -35,8 +36,6 @@ import {
   syncTrigger,
   syncResendAll,
   syncStatus,
-  smsConfigGet,
-  smsConfigUpdate,
   settingsGet,
   settingsUpdateAttendanceSessionTimeout,
   settingsUpdateTrainerAddOnDefault,
@@ -55,6 +54,8 @@ import FinanceResetSection from "../components/FinanceResetSection";
 import HealthMetricsSettingsSection from "../components/HealthMetricsSettingsSection";
 import MemberFieldsSettingsSection from "../components/MemberFieldsSettingsSection";
 import DeviceSettingsSection from "../components/DeviceSettingsSection";
+import SmsSettingsSection from "../components/SmsSettingsSection";
+import { isPlanColorsEnabled, setPlanColorsEnabled } from "../utils/planColorsConfig";
 import {
   setAttendanceSessionTrackingEnabled,
   useAttendanceSessionTracking,
@@ -63,6 +64,7 @@ import {
   setAddonSubscriptionsEnabled,
   useAddonSubscriptions,
 } from "../utils/addonSubscriptionsConfig";
+import FinanceStartDateCard from "../components/FinanceStartDateCard";
 
 
 
@@ -218,20 +220,6 @@ export default function SettingsPage({ initialTab }: { initialTab?: SettingsTab 
   const [syncTesting, setSyncTesting] = useState<boolean>(false);
   const [syncTriggering, setSyncTriggering] = useState<boolean>(false);
 
-  // SMS settings state
-  const [smsTab, setSmsTab] = useState<"renewal" | "registration" | "thankyou" | "metrics">("renewal");
-  const [, setSmsReminderDays] = useState<number[]>([]);
-  const [smsReminderDaysInput, setSmsReminderDaysInput] = useState<string>("");
-  const [smsToken, setSmsToken] = useState<string>("");
-  const [smsSenderName, setSmsSenderName] = useState<string>("");
-  const [smsIdentifierId, setSmsIdentifierId] = useState<string>("");
-  const [smsAutoSendEnabled, setSmsAutoSendEnabled] = useState<boolean>(false);
-  const [smsRenewalTemplate, setSmsRenewalTemplate] = useState<string>("");
-  const [smsRegistrationTemplate, setSmsRegistrationTemplate] = useState<string>("");
-  const [smsRenewalThankYouTemplate, setSmsRenewalThankYouTemplate] = useState<string>("");
-  const [smsMeasurementProgressTemplate, setSmsMeasurementProgressTemplate] = useState<string>("");
-  const [smsSaving, setSmsSaving] = useState<boolean>(false);
-
   const showToast = (msg: string) => {
     setToastMessage(msg);
     setTimeout(() => setToastMessage((prev) => (prev === msg ? null : prev)), 4000);
@@ -287,18 +275,6 @@ export default function SettingsPage({ initialTab }: { initialTab?: SettingsTab 
         setRegistrationFeeDefault(
           String(sys.registration_fee_default_amount ?? 200)
         );
-      } catch {}
-      try {
-        const sms = await smsConfigGet();
-        setSmsReminderDays(sms.reminder_days);
-        setSmsReminderDaysInput(sms.reminder_days.join(", "));
-        setSmsSenderName(sms.sender_name || "");
-        setSmsIdentifierId(sms.identifier_id || "");
-        setSmsAutoSendEnabled(sms.auto_send_enabled);
-        setSmsRenewalTemplate(sms.renewal_template ?? "");
-        setSmsRegistrationTemplate(sms.registration_template ?? "");
-        setSmsRenewalThankYouTemplate(sms.renewal_thank_you_template ?? "");
-        setSmsMeasurementProgressTemplate(sms.measurement_progress_template ?? "");
       } catch {}
       loadSyncStatus();
     })();
@@ -901,6 +877,16 @@ export default function SettingsPage({ initialTab }: { initialTab?: SettingsTab 
               </div>
             </div>
 
+            {canManageStaff && (
+              <SettingToggleCard
+                title="Show plan colors on attendance"
+                description="Live attendance and check-in mark each member with their plan's color, so staff can tell plans apart at a glance. Colors are optional and set when creating or editing a plan; add-ons always show in their own colors."
+                load={async () => isPlanColorsEnabled()}
+                save={async (on) => setPlanColorsEnabled(on)}
+                onShowToast={showToast}
+              />
+            )}
+
             {isManager && (
               <SettingToggleCard
                 title="Group existing members"
@@ -921,6 +907,7 @@ export default function SettingsPage({ initialTab }: { initialTab?: SettingsTab 
         {/* 2. FINANCE TAB */}
         {activeTab === "finance" && (
           <div style={{ display: "grid", gap: 18 }}>
+            {isManager && <FinanceStartDateCard onShowToast={showToast} onError={setError} />}
             {/* Sub-tab switcher */}
             <div
               style={{
@@ -1036,341 +1023,7 @@ export default function SettingsPage({ initialTab }: { initialTab?: SettingsTab 
         )}
 
         {/* 3. SMS & MESSAGING TAB */}
-        {activeTab === "sms" && (
-          <div style={{ display: "grid", gap: 18 }}>
-            {/* Gateway Credentials */}
-            <div
-              style={{
-                background: "var(--c-141417)",
-                borderRadius: 10,
-                padding: "20px 24px",
-                border: "1px solid var(--c-27272e)",
-                boxShadow: "0 4px 16px rgba(var(--rgb-shade), calc(0.25 * var(--shade-k)))",
-              }}
-            >
-              <h4 style={{ margin: "0 0 14px", fontSize: 15, fontWeight: 600, color: "var(--c-ffffff)" }}>AfroMessage Gateway Credentials</h4>
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 14 }}>
-                <div>
-                  <label className="label" style={{ margin: "0 0 6px" }}>API Token / Key</label>
-                  <input
-                    className="input"
-                    type="password"
-                    placeholder="Enter AfroMessage API token"
-                    value={smsToken}
-                    onChange={(e) => setSmsToken(e.target.value)}
-                  />
-                  <span style={{ fontSize: 12, color: "var(--c-94a3b8)", marginTop: 4, display: "block" }}>
-                    Standard API key from AfroMessage Dashboard.
-                  </span>
-                </div>
-                <div>
-                  <label className="label" style={{ margin: "0 0 6px" }}>Sender Name (Optional)</label>
-                  <input
-                    className="input"
-                    type="text"
-                    placeholder="e.g. TATEK GYM"
-                    value={smsSenderName}
-                    onChange={(e) => setSmsSenderName(e.target.value)}
-                  />
-                </div>
-                <div>
-                  <label className="label" style={{ margin: "0 0 6px" }}>Identifier ID / Short Code (Optional)</label>
-                  <input
-                    className="input"
-                    type="text"
-                    placeholder="Short code / identifier"
-                    value={smsIdentifierId}
-                    onChange={(e) => setSmsIdentifierId(e.target.value)}
-                  />
-                </div>
-              </div>
-
-              <div style={{ marginTop: 16, paddingTop: 16, borderTop: "1px solid var(--c-27272e)", display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 14 }}>
-                <div style={{ flex: 1, minWidth: 220 }}>
-                  <label className="label" style={{ margin: "0 0 6px" }}>Expiry Reminder Days (comma-separated, 0-30)</label>
-                  <input
-                    className="input"
-                    type="text"
-                    placeholder="e.g. 0, 3, 7"
-                    value={smsReminderDaysInput}
-                    onChange={(e) => setSmsReminderDaysInput(e.target.value)}
-                    style={{ maxWidth: 280 }}
-                  />
-                  <span style={{ fontSize: 12, color: "var(--c-94a3b8)", marginTop: 4, display: "block" }}>
-                    Days before expiry when renewal reminder messages will trigger (e.g. 7, 3, and 0 on expiry day).
-                  </span>
-                </div>
-
-                <label style={{ display: "flex", alignItems: "center", gap: 12, cursor: "pointer", background: "var(--c-0c0c0e)", padding: "12px 18px", borderRadius: 8, border: "1px solid var(--c-27272e)" }}>
-                  <input
-                    type="checkbox"
-                    checked={smsAutoSendEnabled}
-                    onChange={(e) => setSmsAutoSendEnabled(e.target.checked)}
-                    style={{ width: 18, height: 18, cursor: "pointer", accentColor: "var(--c-ffffff)" }}
-                  />
-                  <div>
-                    <div style={{ fontWeight: 600, fontSize: 13, color: "var(--c-ffffff)" }}>Automatic Daily Renewal SMS</div>
-                    <div style={{ fontSize: 12, color: "var(--c-94a3b8)" }}>Runs daily at 9:00 AM while app is open</div>
-                  </div>
-                </label>
-              </div>
-            </div>
-
-            {/* Template Studio */}
-            <div
-              style={{
-                background: "var(--c-141417)",
-                borderRadius: 10,
-                padding: "20px 24px",
-                border: "1px solid var(--c-27272e)",
-                boxShadow: "0 4px 16px rgba(var(--rgb-shade), calc(0.25 * var(--shade-k)))",
-              }}
-            >
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16, flexWrap: "wrap", gap: 10 }}>
-                <div>
-                  <h4 style={{ margin: 0, fontSize: 15, fontWeight: 600, color: "var(--c-ffffff)" }}>Message Templates</h4>
-                  <div style={{ fontSize: 13, color: "var(--c-94a3b8)", marginTop: 2 }}>
-                    Click tags below to insert placeholders directly into the active template.
-                  </div>
-                </div>
-
-                {/* Template Switcher */}
-                <div style={{ display: "flex", gap: 6, background: "var(--c-0c0c0e)", padding: 4, borderRadius: 6, border: "1px solid var(--c-27272e)" }}>
-                  <button
-                    className={`button ${smsTab === "renewal" ? "" : "ghost"}`}
-                    onClick={() => setSmsTab("renewal")}
-                    style={{ fontSize: 12, padding: "6px 12px", borderRadius: 4 }}
-                  >
-                    Renewal Reminder
-                  </button>
-                  <button
-                    className={`button ${smsTab === "registration" ? "" : "ghost"}`}
-                    onClick={() => setSmsTab("registration")}
-                    style={{ fontSize: 12, padding: "6px 12px", borderRadius: 4 }}
-                  >
-                    Welcome
-                  </button>
-                  <button
-                    className={`button ${smsTab === "thankyou" ? "" : "ghost"}`}
-                    onClick={() => setSmsTab("thankyou")}
-                    style={{ fontSize: 12, padding: "6px 12px", borderRadius: 4 }}
-                  >
-                    Thank You
-                  </button>
-                  <button
-                    className={`button ${smsTab === "metrics" ? "" : "ghost"}`}
-                    onClick={() => setSmsTab("metrics")}
-                    style={{ fontSize: 12, padding: "6px 12px", borderRadius: 4 }}
-                  >
-                    Health Metrics
-                  </button>
-                </div>
-              </div>
-
-              {/* Renewal Reminder Template */}
-              {smsTab === "renewal" && (
-                <div style={{ display: "grid", gap: 12 }}>
-                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-                    <span style={{ fontSize: 12, color: "var(--c-e2e8f0)", fontWeight: 600 }}>Insert Tag:</span>
-                    {["{name}", "{expiry_date}", "{days_left}", "{service}"].map((tag) => (
-                      <button
-                        key={tag}
-                        type="button"
-                        className="button ghost"
-                        onClick={() => setSmsRenewalTemplate((prev) => prev + " " + tag)}
-                        style={{ fontSize: 12, padding: "4px 10px", borderRadius: 4, background: "rgba(var(--rgb-ov), 0.08)", color: "var(--c-ffffff)", borderColor: "rgba(var(--rgb-ov), 0.2)", fontWeight: 600 }}
-                      >
-                        +{tag}
-                      </button>
-                    ))}
-                  </div>
-                  <textarea
-                    className="input"
-                    rows={3}
-                    placeholder="Hi {name}, your subscription expires on {expiry_date}. You have {days_left} day(s) left. Please renew to continue enjoying {service}!"
-                    value={smsRenewalTemplate}
-                    onChange={(e) => setSmsRenewalTemplate(e.target.value)}
-                    style={{ resize: "vertical", minHeight: 74, fontFamily: "inherit", fontSize: 14, lineHeight: 1.5 }}
-                  />
-                  <div style={{ background: "rgba(var(--rgb-shade), calc(0.35 * var(--shade-k)))", padding: "12px 16px", borderRadius: 8, border: "1px dashed var(--c-3f3f4e)", fontSize: 13 }}>
-                    <span style={{ color: "var(--c-ffffff)", fontWeight: 600 }}>Preview: </span>
-                    <span style={{ color: "var(--c-e2e8f0)" }}>
-                      {(smsRenewalTemplate || "Hi {name}, your subscription expires on {expiry_date}. You have {days_left} day(s) left. Please renew to continue enjoying {service}!")
-                        .replace("{name}", "Abebe")
-                        .replace("{expiry_date}", "2026-09-15")
-                        .replace("{days_left}", "3")
-                        .replace("{service}", "Monthly Gym Package")}
-                    </span>
-                  </div>
-                </div>
-              )}
-
-              {/* Welcome Template */}
-              {smsTab === "registration" && (
-                <div style={{ display: "grid", gap: 12 }}>
-                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-                    <span style={{ fontSize: 12, color: "var(--c-e2e8f0)", fontWeight: 600 }}>Insert Tag:</span>
-                    {["{name}"].map((tag) => (
-                      <button
-                        key={tag}
-                        type="button"
-                        className="button ghost"
-                        onClick={() => setSmsRegistrationTemplate((prev) => prev + " " + tag)}
-                        style={{ fontSize: 12, padding: "4px 10px", borderRadius: 4, background: "rgba(var(--rgb-ov), 0.08)", color: "var(--c-ffffff)", borderColor: "rgba(var(--rgb-ov), 0.2)", fontWeight: 600 }}
-                      >
-                        +{tag}
-                      </button>
-                    ))}
-                  </div>
-                  <textarea
-                    className="input"
-                    rows={2}
-                    placeholder="Welcome {name}! Thank you for joining us."
-                    value={smsRegistrationTemplate}
-                    onChange={(e) => setSmsRegistrationTemplate(e.target.value)}
-                    style={{ resize: "vertical", minHeight: 64, fontSize: 14, lineHeight: 1.5 }}
-                  />
-                  <div style={{ background: "rgba(var(--rgb-shade), calc(0.35 * var(--shade-k)))", padding: "12px 16px", borderRadius: 8, border: "1px dashed var(--c-3f3f4e)", fontSize: 13 }}>
-                    <span style={{ color: "var(--c-ffffff)", fontWeight: 600 }}>Preview: </span>
-                    <span style={{ color: "var(--c-e2e8f0)" }}>
-                      {(smsRegistrationTemplate || "Welcome {name}! Thank you for joining us.").replace("{name}", "Abebe")}
-                    </span>
-                  </div>
-                </div>
-              )}
-
-              {/* Thank You Template */}
-              {smsTab === "thankyou" && (
-                <div style={{ display: "grid", gap: 12 }}>
-                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-                    <span style={{ fontSize: 12, color: "var(--c-e2e8f0)", fontWeight: 600 }}>Insert Tag:</span>
-                    {["{name}", "{service}"].map((tag) => (
-                      <button
-                        key={tag}
-                        type="button"
-                        className="button ghost"
-                        onClick={() => setSmsRenewalThankYouTemplate((prev) => prev + " " + tag)}
-                        style={{ fontSize: 12, padding: "4px 10px", borderRadius: 4, background: "rgba(var(--rgb-ov), 0.08)", color: "var(--c-ffffff)", borderColor: "rgba(var(--rgb-ov), 0.2)", fontWeight: 600 }}
-                      >
-                        +{tag}
-                      </button>
-                    ))}
-                  </div>
-                  <textarea
-                    className="input"
-                    rows={2}
-                    placeholder="Hi {name}, thank you for renewing! Enjoy {service}!"
-                    value={smsRenewalThankYouTemplate}
-                    onChange={(e) => setSmsRenewalThankYouTemplate(e.target.value)}
-                    style={{ resize: "vertical", minHeight: 64, fontSize: 14, lineHeight: 1.5 }}
-                  />
-                  <div style={{ background: "rgba(var(--rgb-shade), calc(0.35 * var(--shade-k)))", padding: "12px 16px", borderRadius: 8, border: "1px dashed var(--c-3f3f4e)", fontSize: 13 }}>
-                    <span style={{ color: "var(--c-ffffff)", fontWeight: 600 }}>Preview: </span>
-                    <span style={{ color: "var(--c-e2e8f0)" }}>
-                      {(smsRenewalThankYouTemplate || "Hi {name}, thank you for renewing! Enjoy {service}!")
-                        .replace("{name}", "Abebe")
-                        .replace("{service}", "3 Months All-Access")}
-                    </span>
-                  </div>
-                </div>
-              )}
-
-              {/* Health Metrics Template */}
-              {smsTab === "metrics" && (
-                <div style={{ display: "grid", gap: 12 }}>
-                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-                    <span style={{ fontSize: 12, color: "var(--c-e2e8f0)", fontWeight: 600 }}>Insert Tag:</span>
-                    {[
-                      "{name}",
-                      "{weight_change}",
-                      "{bmi_change}",
-                      "{body_fat_change}",
-                      "{muscle_mass_change}",
-                      "{bmr_change}",
-                      "{visceral_fat_change}",
-                      "{protein_change}",
-                      "{subcutaneous_fat_change}",
-                    ].map((tag) => (
-                      <button
-                        key={tag}
-                        type="button"
-                        className="button ghost"
-                        onClick={() => setSmsMeasurementProgressTemplate((prev) => prev + " " + tag)}
-                        style={{ fontSize: 12, padding: "4px 10px", borderRadius: 4, background: "rgba(var(--rgb-ov), 0.08)", color: "var(--c-ffffff)", borderColor: "rgba(var(--rgb-ov), 0.2)", fontWeight: 600 }}
-                      >
-                        +{tag}
-                      </button>
-                    ))}
-                  </div>
-                  <textarea
-                    className="input"
-                    rows={3}
-                    placeholder="Hi {name}, your measurement progress: Weight {weight_change}, BMI {bmi_change}, Body fat {body_fat_change}, Muscle mass {muscle_mass_change}."
-                    value={smsMeasurementProgressTemplate}
-                    onChange={(e) => setSmsMeasurementProgressTemplate(e.target.value)}
-                    style={{ resize: "vertical", minHeight: 74, fontSize: 14, lineHeight: 1.5 }}
-                  />
-                  <div style={{ background: "rgba(var(--rgb-shade), calc(0.35 * var(--shade-k)))", padding: "12px 16px", borderRadius: 8, border: "1px dashed var(--c-3f3f4e)", fontSize: 13 }}>
-                    <span style={{ color: "var(--c-ffffff)", fontWeight: 600 }}>Preview: </span>
-                    <span style={{ color: "var(--c-e2e8f0)" }}>
-                      {(smsMeasurementProgressTemplate || "Hi {name}, progress: Weight {weight_change}, BMI {bmi_change}.")
-                        .replace("{name}", "Abebe")
-                        .replace("{weight_change}", "74 kg -> 71 kg")
-                        .replace("{bmi_change}", "24.5 -> 23.2")
-                        .replace("{body_fat_change}", "18% -> 15%")
-                        .replace("{muscle_mass_change}", "58 kg -> 60 kg")}
-                    </span>
-                  </div>
-                </div>
-              )}
-
-              {/* Save SMS Settings Action */}
-              <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 16 }}>
-                <button
-                  className="button"
-                  disabled={smsSaving}
-                  onClick={async () => {
-                    setError(null);
-                    setSmsSaving(true);
-                    try {
-                      const parsed = smsReminderDaysInput
-                        .split(/[\s,]+/)
-                        .map((s) => parseInt(s.trim(), 10))
-                        .filter((n) => !isNaN(n) && n >= 0 && n <= 30);
-                      await smsConfigUpdate({
-                        token: smsToken.trim() || undefined,
-                        sender_name: smsSenderName.trim() || undefined,
-                        identifier_id: smsIdentifierId.trim() || undefined,
-                        auto_send_enabled: smsAutoSendEnabled,
-                        reminder_days: parsed,
-                        renewal_template: smsRenewalTemplate.trim() || null,
-                        registration_template: smsRegistrationTemplate.trim() || null,
-                        renewal_thank_you_template: smsRenewalThankYouTemplate.trim() || null,
-                        measurement_progress_template: smsMeasurementProgressTemplate.trim() || null,
-                      });
-                      setSmsReminderDays(parsed);
-                      if (smsToken) setSmsToken("");
-                      showToast("SMS settings saved successfully");
-                    } catch (e: unknown) {
-                      const err = e as { message?: string; type?: string; data?: unknown };
-                      const message =
-                        err?.message ??
-                        (typeof err?.data === "string" ? err.data : null) ??
-                        (err && typeof err === "object" && "message" in err ? String((err as { message: unknown }).message) : null) ??
-                        String(e);
-                      setError(message || "Failed to save SMS settings");
-                    } finally {
-                      setSmsSaving(false);
-                    }
-                  }}
-                  style={{ padding: "10px 22px", fontSize: 13, fontWeight: 600 }}
-                >
-                  {smsSaving ? "Saving..." : "Save SMS Settings"}
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
+        {activeTab === "sms" && <SmsSettingsSection onShowToast={showToast} onError={setError} />}
 
         {/* 4. CLOUD SYNC TAB */}
         {activeTab === "sync" && (
@@ -2253,6 +1906,11 @@ export default function SettingsPage({ initialTab }: { initialTab?: SettingsTab 
                       ) : (
                         users.map((u) => {
                           const isSelf = currentUser?.id === u.id;
+                          // Admins block supervisors and staff; supervisors block staff.
+                          const canBlock = (role: string) =>
+                            currentUser?.role === "admin"
+                              ? role === "supervisor" || role === "staff"
+                              : currentUser?.role === "supervisor" && role === "staff";
                           return (
                             <tr key={u.id} style={{ borderBottom: "1px solid var(--c-1f1f26)" }}>
                               <td style={{ padding: "10px 14px", color: "var(--c-ffffff)", fontWeight: 600 }}>
@@ -2265,6 +1923,14 @@ export default function SettingsPage({ initialTab }: { initialTab?: SettingsTab 
                                 {isDefaultAccount(u.username) && (
                                   <span style={{ marginLeft: 8, fontSize: 11, background: "rgba(var(--rgb-ov), 0.08)", padding: "2px 6px", borderRadius: 4, color: "var(--c-94a3b8)" }}>
                                     Built-in
+                                  </span>
+                                )}
+                                {u.login_disabled && (
+                                  <span
+                                    title="Not on the sign-in screen and cannot sign in"
+                                    style={{ marginLeft: 8, fontSize: 11, background: "rgba(239, 68, 68, 0.12)", padding: "2px 6px", borderRadius: 4, color: "var(--c-fca5a5)" }}
+                                  >
+                                    Blocked
                                   </span>
                                 )}
                               </td>
@@ -2313,6 +1979,24 @@ export default function SettingsPage({ initialTab }: { initialTab?: SettingsTab 
                                       style={{ fontSize: 12, padding: "4px 10px" }}
                                     >
                                       Permissions
+                                    </button>
+                                  )}
+                                  {!isSelf && canBlock(u.role) && (
+                                    <button
+                                      className="button ghost"
+                                      onClick={async () => {
+                                        setError(null);
+                                        try {
+                                          const updated = await userSetSignInAllowed(u.id, !!u.login_disabled);
+                                          setUsers((list) => list.map((x) => (x.id === u.id ? updated : x)));
+                                          showToast(updated.login_disabled ? `${u.username} can no longer sign in` : `${u.username} can sign in again`);
+                                        } catch (e) {
+                                          setError(getErrorMessage(e, "Could not change sign-in"));
+                                        }
+                                      }}
+                                      style={{ fontSize: 12, padding: "4px 10px" }}
+                                    >
+                                      {u.login_disabled ? "Allow sign-in" : "Block sign-in"}
                                     </button>
                                   )}
                                   {!isSelf && !isDefaultAdmin(u.username) && (

@@ -149,6 +149,29 @@ pub struct UpdateStaffInput {
     pub expected_check_in_by: Option<String>,
 }
 
+/// The only roles staff can hold. Only Trainer can be assigned to members.
+pub const STAFF_ROLES: [&str; 10] = [
+    "Manager",
+    "Trainer",
+    "Receptionist",
+    "Cashier",
+    "Cleaner",
+    "Maintenance",
+    "Security",
+    "Nutritionist",
+    "Physiotherapist",
+    "Other",
+];
+
+/// The listed role a name stands for, in its listed spelling.
+fn listed_role(name: &str) -> Result<&'static str, StaffError> {
+    STAFF_ROLES
+        .iter()
+        .find(|r| r.eq_ignore_ascii_case(name.trim()))
+        .copied()
+        .ok_or_else(|| StaffError::Validation(format!("Choose one of: {}", STAFF_ROLES.join(", "))))
+}
+
 pub async fn create_staff(
     repo_ctx: &RepositoryContext,
     input: CreateStaffInput,
@@ -161,9 +184,10 @@ pub async fn create_staff(
     let role_ref = input.role.as_deref().map(|s| s.trim()).filter(|s| !s.is_empty());
     // Required for new staff. Existing records without one keep working, and editing
     // them does not force a choice until someone picks a role.
-    if role_ref.is_none() {
+    let Some(role_ref) = role_ref else {
         return Err(StaffError::Validation("Choose a role or position".into()));
-    }
+    };
+    let role_ref = Some(listed_role(role_ref)?);
     let expected_ref = input.expected_check_in_by.as_deref().map(|s| s.trim()).filter(|s| !s.is_empty());
     let r = repo::staff::insert_staff(
         &repo_ctx.pool,
@@ -214,12 +238,11 @@ pub async fn update_staff(
         .map(|s| s.trim())
         .filter(|s| !s.is_empty())
         .or(existing.phone_number.as_deref());
-    let role = input
-        .role
-        .as_deref()
-        .map(|s| s.trim())
-        .filter(|s| !s.is_empty())
-        .or(existing.role.as_deref());
+    // A newly chosen role must be a listed one; an untouched role is kept as it is.
+    let role = match input.role.as_deref().map(|s| s.trim()).filter(|s| !s.is_empty()) {
+        Some(chosen) => Some(listed_role(chosen)?),
+        None => existing.role.as_deref(),
+    };
     let template_ref = input
         .fingerprint_template
         .as_deref()
@@ -421,4 +444,17 @@ pub async fn staff_attendance_days_in_range(
         days_with_attendance: days_with,
         total_days_in_range: total,
     })
+}
+
+#[cfg(test)]
+mod role_list_tests {
+    use super::*;
+
+    #[test]
+    fn only_listed_roles_are_accepted_in_their_listed_spelling() {
+        assert_eq!(listed_role(" trainer ").unwrap(), "Trainer");
+        assert_eq!(listed_role("PHYSIOTHERAPIST").unwrap(), "Physiotherapist");
+        assert!(listed_role("Yoga guru").is_err());
+        assert_eq!(STAFF_ROLES.len(), 10);
+    }
 }

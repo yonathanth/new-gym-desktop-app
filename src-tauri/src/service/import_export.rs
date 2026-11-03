@@ -64,7 +64,7 @@ pub const BUNDLE_VERSION: u8 = 2;
 /// restored computer must not replay the old one's deletions or notifications.
 pub const EXCLUDED_TABLES: &[&str] = &[
     "_sqlx_migrations",
-    // Who is signed in on this computer, and the restore's own switch (0072): state of
+    // Who is signed in on this computer, and the restore's own switch (0082, 0084): state of
     // the running app, not gym data.
     "current_actor",
     "device_command",
@@ -678,7 +678,7 @@ async fn import_v1(repo_ctx: &RepositoryContext, bundle: ExportBundleV1) -> Resu
 
 
 /// A backup from before price history existed restores items with no history; give
-/// each its current price, as migration 0073 did, so its history starts somewhere.
+/// each its current price, as migration 0083 did, so its history starts somewhere.
 async fn seed_missing_price_history(tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>) -> Result<(), sqlx::Error> {
     for (item_type, table) in [
         ("service", "service"),

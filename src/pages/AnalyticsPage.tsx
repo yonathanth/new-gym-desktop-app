@@ -25,6 +25,7 @@ import {
   TH,
   UI,
 } from "../components/ui/PageKit";
+import FinanceFromTag from "../components/FinanceFromTag";
 
 /*
  * Colour roles (dark surface). Each area has one series colour, validated together
@@ -886,6 +887,7 @@ export default function AnalyticsPage() {
 
       {/* What period the numbers cover, and the custom dates when chosen. */}
       <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginTop: -4 }}>
+        <FinanceFromTag />
         <span style={{ fontSize: 12.5, color: C.muted, flex: 1, minWidth: 220 }}>
           {data ? (
             <>

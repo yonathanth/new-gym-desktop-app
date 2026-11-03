@@ -219,7 +219,6 @@ export interface UpdateMemberInput {
   freeze_duration_requested?: number | null;
   frozen_start_date?: string | null;
   frozen_reason?: string | null;
-  payment_method_id?: number | null;
   external_member_id?: string | null;
   date_of_birth?: string | null;
   gender?: string | null;
@@ -1150,6 +1149,13 @@ export interface UserDto {
   role: "admin" | "staff" | string;
   created_at: string;
   updated_at: string;
+  /** Kept from signing in and off the sign-in screen */
+  login_disabled?: boolean;
+}
+
+/** Admins block supervisors and staff; supervisors block staff. */
+export async function userSetSignInAllowed(id: number, allowed: boolean): Promise<UserDto> {
+  return await invoke<UserDto>("api_user_set_sign_in_allowed", { id, allowed });
 }
 
 export interface CreateUserInput {
@@ -1569,6 +1575,16 @@ export interface TransactionSummaryGroup {
   additional_service_id: number | null;
   usage_service_id: number | null;
   count: number;
+}
+
+/** The date finances are counted from (YYYY-MM-DD), or null when everything counts. */
+export async function financeStartDateGet(): Promise<string | null> {
+  return await invoke<string | null>("api_finance_start_date_get");
+}
+
+/** Sets (YYYY-MM-DD) or clears (null) the finance start date. Managers only. */
+export async function financeStartDateSet(date: string | null): Promise<string | null> {
+  return await invoke<string | null>("api_finance_start_date_set", { date });
 }
 
 export async function transactionSummary(params?: TransactionListParams): Promise<TransactionSummaryGroup[]> {
@@ -2280,47 +2296,54 @@ export async function syncStatus(): Promise<SyncStatus> {
   return await invoke<SyncStatus>("api_sync_status");
 }
 
-// SMS
+// SMS (through SMS Ethiopia)
 export interface SmsConfigDto {
   reminder_days: number[];
-  sender_name: string | null;
-  identifier_id: string | null;
+  /** Automatic renewal reminders */
   auto_send_enabled: boolean;
   has_token: boolean;
   renewal_template: string | null;
   registration_template: string | null;
   renewal_thank_you_template: string | null;
   measurement_progress_template: string | null;
+  /** Welcome SMS box starts ticked when registering a member; hidden when off */
+  welcome_enabled: boolean;
+  /** Thank-you SMS box starts ticked on renewals and payments; hidden when off */
+  thank_you_enabled: boolean;
+  /** Progress SMS box starts ticked when saving a measurement; hidden when off */
+  progress_enabled: boolean;
+  renewal_last_run: string | null;
 }
 
 export async function smsConfigGet(): Promise<SmsConfigDto> {
   return await invoke<SmsConfigDto>("api_sms_config_get");
 }
 
-export async function smsConfigUpdate(
-  options: {
-    token?: string;
-    sender_name?: string;
-    identifier_id?: string;
-    auto_send_enabled: boolean;
-    reminder_days: number[];
-    renewal_template?: string | null;
-    registration_template?: string | null;
-    renewal_thank_you_template?: string | null;
-    measurement_progress_template?: string | null;
-  }
-): Promise<void> {
+export async function smsConfigUpdate(options: {
+  /** Only sent when changing the API key */
+  token?: string;
+  auto_send_enabled: boolean;
+  reminder_days: number[];
+  renewal_template?: string | null;
+  registration_template?: string | null;
+  renewal_thank_you_template?: string | null;
+  measurement_progress_template?: string | null;
+  welcome_enabled: boolean;
+  thank_you_enabled: boolean;
+  progress_enabled: boolean;
+}): Promise<void> {
   return await invoke<void>("api_sms_config_update", {
     payload: {
       token: options.token,
-      senderName: options.sender_name,
-      identifierId: options.identifier_id,
       autoSendEnabled: options.auto_send_enabled,
       reminderDays: options.reminder_days,
       renewalTemplate: options.renewal_template ?? undefined,
       registrationTemplate: options.registration_template ?? undefined,
       renewalThankYouTemplate: options.renewal_thank_you_template ?? undefined,
       measurementProgressTemplate: options.measurement_progress_template ?? undefined,
+      welcomeEnabled: options.welcome_enabled,
+      thankYouEnabled: options.thank_you_enabled,
+      progressEnabled: options.progress_enabled,
     },
   });
 }
@@ -2333,33 +2356,21 @@ export async function smsSendSingle(
   return await invoke("api_sms_send_single", { phone, message, member_id: memberId });
 }
 
-export async function smsSendBulk(
-  phones: string[],
-  message: string,
-  campaign?: string
-): Promise<{ campaignId: string | null; count: number }> {
-  const [campaignId, count] = await invoke<[string | null, number]>("api_sms_send_bulk", {
-    phones,
-    message,
-    campaign,
-  });
-  return { campaignId, count };
+/** How a batch went; failed messages and their reasons are in the history. */
+export interface SmsBatchResult {
+  sent: number;
+  failed: number;
+  first_error: string | null;
+}
+
+export async function smsSendBulk(phones: string[], message: string): Promise<SmsBatchResult> {
+  return await invoke<SmsBatchResult>("api_sms_send_bulk", { phones, message });
 }
 
 export async function smsSendPersonalized(
-  recipients: Array<{ phone: string; message: string }>,
-  campaign?: string
-): Promise<{ campaignId: string | null; count: number }> {
-  const [campaignId, count] = await invoke<[string | null, number]>("api_sms_send_personalized", {
-    recipients,
-    campaign,
-  });
-  return { campaignId, count };
-}
-
-export async function smsBalance(): Promise<{ balance: string; estimatedMessages: number }> {
-  const [balance, estimatedMessages] = await invoke<[string, number]>("api_sms_balance");
-  return { balance, estimatedMessages };
+  recipients: Array<{ phone: string; message: string; member_id?: number }>
+): Promise<SmsBatchResult> {
+  return await invoke<SmsBatchResult>("api_sms_send_personalized", { recipients });
 }
 
 export interface SmsHistoryItem {
@@ -2370,6 +2381,13 @@ export interface SmsHistoryItem {
   sent_at: string | null;
   member_id: number | null;
   created_at: string;
+  /** Why a failed message failed */
+  error_message: string | null;
+}
+
+/** Looks up the delivery of recent unsettled messages now; returns how many changed. */
+export async function smsRefreshStatuses(): Promise<number> {
+  return await invoke<number>("api_sms_refresh_statuses");
 }
 
 export async function smsHistory(
@@ -3712,19 +3730,6 @@ export async function staffRoleList(): Promise<StaffRoleDto[]> {
   return await invoke<StaffRoleDto[]>("api_staff_role_list");
 }
 
-export async function staffRoleCreate(name: string, isTrainer: boolean): Promise<void> {
-  await invoke("api_staff_role_create", { name, isTrainer });
-}
-
-/** Renames a role; staff holding the old name move with it. */
-export async function staffRoleUpdate(id: number, name: string, isTrainer: boolean): Promise<void> {
-  await invoke("api_staff_role_update", { id, name, isTrainer });
-}
-
-export async function staffRoleDelete(id: number): Promise<void> {
-  await invoke("api_staff_role_delete", { id });
-}
-
 export interface PersonRefDto {
   id: number;
   full_name: string;
@@ -3743,6 +3748,11 @@ export async function staffActivePeople(): Promise<PersonRefDto[]> {
 
 export async function memberTrainerGet(memberId: number): Promise<PersonRefDto | null> {
   return await invoke<PersonRefDto | null>("api_member_trainer_get", { memberId });
+}
+
+/** Last day of the personal training that holds the member's trainer, or null. */
+export async function memberTrainerLock(memberId: number): Promise<string | null> {
+  return await invoke<string | null>("api_member_trainer_lock", { memberId });
 }
 
 export async function memberTrainerSet(memberId: number, trainerStaffId: number | null): Promise<void> {
@@ -4544,4 +4554,110 @@ export async function inventoryMovementDelete(movementId: number): Promise<void>
 /** Admin only: deletes a product or asset that was never handed out or sold. */
 export async function inventoryItemDelete(itemId: number): Promise<void> {
   return await invoke<void>("api_inventory_item_delete", { itemId });
+}
+
+// ---- Payroll (admin only) ----
+// Pay is set up, calculated and paid on the website. This app collects what was paid
+// and books each payment as a "Salaries & commissions" expense.
+
+export interface PayoutLine {
+  /** base | deduction | commission */
+  kind: string;
+  label: string;
+  amount: number;
+}
+
+export interface PaidPayout {
+  /** The website's payout id */
+  id: number;
+  staff_id: number;
+  staff_name: string;
+  /** YYYY-MM-DD, first and last day of the pay period */
+  period_start: string;
+  period_last: string;
+  calculated_amount: number;
+  lines: PayoutLine[];
+  paid_amount: number;
+  paid_date: string;
+  payment_method: string | null;
+  note: string | null;
+  paid_by_name: string | null;
+  paid_at: string | null;
+  /** The "Salaries & commissions" expense it is booked as */
+  transaction_id: number | null;
+}
+
+/** Payouts paid on the website: everyone's, or one member of staff's. */
+export async function payrollPaid(staffId?: number): Promise<PaidPayout[]> {
+  return await invoke<PaidPayout[]>("api_payroll_paid", { staffId: staffId ?? null });
+}
+
+/** Collects payouts paid on the website now; returns how many changed. */
+export async function payrollCollectPaid(): Promise<number> {
+  return await invoke<number>("api_payroll_collect_paid");
+}
+
+// ---- Online payments (renewals paid on the website through SantimPay) ----------
+
+/** A renewal a member paid for online, waiting in the inbox or already decided. */
+export interface OnlinePayment {
+  id: number;
+  reference: string;
+  /** renewal | join (someone new, from the website) */
+  kind: string;
+  /** Empty for a join until it is applied and the member exists */
+  member_id: number | null;
+  member_name: string;
+  /** A join's own number and email */
+  contact_phone: string | null;
+  email: string | null;
+  potential_customer_cloud_id: number | null;
+  service_id: number;
+  service_name: string;
+  service_period: number;
+  amount: number;
+  paid_via: string | null;
+  phone_number: string | null;
+  provider_txn_id: string | null;
+  paid_at: string | null;
+  /** waiting | applied | rejected | refunded */
+  status: string;
+  decided_by: string | null;
+  decided_at: string | null;
+  note: string | null;
+  transaction_id: number | null;
+  collected_at: string;
+  member_status: string | null;
+  member_end_date: string | null;
+  /** The plan's price today; differs from amount when it changed after paying */
+  current_price: number | null;
+  has_queued_renewal: boolean;
+  /** A join whose number already belongs to this member: likely a duplicate */
+  phone_member: string | null;
+}
+
+export async function onlinePayments(status?: string): Promise<OnlinePayment[]> {
+  return await invoke<OnlinePayment[]>("api_online_payments", { status: status ?? null });
+}
+
+/** Waiting to be applied, or rejected and not yet refunded. */
+export async function onlinePaymentsWaiting(): Promise<number> {
+  return await invoke<number>("api_online_payments_waiting");
+}
+
+/** Checks the website for new online payments now; returns how many arrived. */
+export async function onlinePaymentsCollect(): Promise<number> {
+  return await invoke<number>("api_online_payments_collect");
+}
+
+export async function onlinePaymentApply(id: number): Promise<OnlinePayment> {
+  return await invoke<OnlinePayment>("api_online_payment_apply", { id });
+}
+
+export async function onlinePaymentReject(id: number, reason: string): Promise<OnlinePayment> {
+  return await invoke<OnlinePayment>("api_online_payment_reject", { id, reason });
+}
+
+export async function onlinePaymentRefunded(id: number, note?: string): Promise<OnlinePayment> {
+  return await invoke<OnlinePayment>("api_online_payment_refunded", { id, note: note ?? null });
 }

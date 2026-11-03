@@ -1,6 +1,6 @@
 //! What each plan, add-on (and its variants) and drop-in type cost, and when.
 //!
-//! The rows are written by database triggers whenever a price is set (migration 0073),
+//! The rows are written by database triggers whenever a price is set (migration 0083),
 //! so every path that changes a price is covered without each one remembering to.
 
 use serde::Serialize;

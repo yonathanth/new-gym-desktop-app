@@ -16,7 +16,7 @@ CREATE TABLE IF NOT EXISTS price_history (
   price REAL NOT NULL,
   valid_from DATETIME,
   valid_to DATETIME,
-  -- The account signed in when the price was set (see current_actor, 0072).
+  -- The account signed in when the price was set (see current_actor, 0082).
   changed_by INTEGER,
   recorded_at DATETIME DEFAULT CURRENT_TIMESTAMP NOT NULL
 );
@@ -24,13 +24,17 @@ CREATE TABLE IF NOT EXISTS price_history (
 CREATE INDEX IF NOT EXISTS idx_price_history_item ON price_history(item_type, item_id);
 
 INSERT INTO price_history (item_type, item_id, price, valid_from)
-  SELECT 'service', id, price, NULL FROM service;
+  SELECT 'service', id, price, NULL FROM service
+   WHERE id NOT IN (SELECT item_id FROM price_history WHERE item_type = 'service');
 INSERT INTO price_history (item_type, item_id, price, valid_from)
-  SELECT 'additional_service', id, price, NULL FROM additional_service;
+  SELECT 'additional_service', id, price, NULL FROM additional_service
+   WHERE id NOT IN (SELECT item_id FROM price_history WHERE item_type = 'additional_service');
 INSERT INTO price_history (item_type, item_id, price, valid_from)
-  SELECT 'additional_service_variant', id, price, NULL FROM additional_service_variant;
+  SELECT 'additional_service_variant', id, price, NULL FROM additional_service_variant
+   WHERE id NOT IN (SELECT item_id FROM price_history WHERE item_type = 'additional_service_variant');
 INSERT INTO price_history (item_type, item_id, price, valid_from)
-  SELECT 'usage_service', id, price, NULL FROM usage_service;
+  SELECT 'usage_service', id, price, NULL FROM usage_service
+   WHERE id NOT IN (SELECT item_id FROM price_history WHERE item_type = 'usage_service');
 
 -- Plans
 CREATE TRIGGER IF NOT EXISTS trg_price_history_service_ins AFTER INSERT ON service

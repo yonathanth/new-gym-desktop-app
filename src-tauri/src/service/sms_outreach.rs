@@ -263,7 +263,11 @@ pub async fn send_to(
 ) -> (usize, usize) {
     let gym = gym_name(&repo.pool).await;
     let (mut sent, mut failed) = (0, 0);
-    for c in candidates {
+    for (i, c) in candidates.iter().enumerate() {
+        if i > 0 {
+            // Stay under the provider's rate limit.
+            tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        }
         let msg = render(template, kind, c, gym.as_deref());
         match sms_send_single(repo, c.phone_number.clone(), msg, Some(c.id)).await {
             Ok(_) => sent += 1,

@@ -20,7 +20,8 @@ import {
 } from "../utils/date";
 import ConfirmModal from "../components/ConfirmModal";
 import StaffModal from "../components/StaffModal";
-import StaffRolesModal from "../components/StaffRolesModal";
+import PaidPayoutsModal from "../components/PaidPayoutsModal";
+import { useAuth } from "../AuthContext";
 import { ModalShell } from "../components/ui/PageKit";
 import { useActiveAccessDevice, useDeviceBiometrics } from "../utils/accessDevice";
 import BiometricIcons from "../components/BiometricIcons";
@@ -48,6 +49,10 @@ function formatTime(iso: string): string {
 export default function StaffPage() {
   const { mode } = useCalendar();
   const calendar = useMemo(() => ({ calendar: mode as "gc" | "et" }), [mode]);
+  // Pay decides what people earn: managers (admin accounts) only.
+  const { isManager } = useAuth();
+  const [payStaff, setPayStaff] = useState<StaffDto | null>(null);
+  const [showPayroll, setShowPayroll] = useState(false);
 
   const [activeTab, setActiveTab] = useState<TabId>("list");
   const [search, setSearch] = useState("");
@@ -63,7 +68,6 @@ export default function StaffPage() {
   const [historyStaffName, setHistoryStaffName] = useState("");
   const [confirmDelete, setConfirmDelete] = useState<{ id: number; name: string } | null>(null);
   const [showStaffModal, setShowStaffModal] = useState<"add" | "edit" | null>(null);
-  const [showRoles, setShowRoles] = useState(false);
 
   const [dateInput, setDateInput] = useState<string>(
     mode === "gc" ? todayLocalISO() : formatDateForInput(new Date(), calendar)
@@ -198,13 +202,15 @@ export default function StaffPage() {
         </div>
 
         <div style={{ display: "flex", gap: 8 }}>
-          <button
-            className="button ghost"
-            onClick={() => setShowRoles(true)}
-            style={{ fontSize: 13, padding: "8px 14px", fontWeight: 600 }}
-          >
-            Manage roles
-          </button>
+          {isManager && (
+            <button
+              className="button ghost"
+              onClick={() => setShowPayroll(true)}
+              style={{ fontSize: 13, padding: "8px 16px", fontWeight: 600 }}
+            >
+              Paid payouts
+            </button>
+          )}
           <button
             className="button"
             onClick={() => setShowStaffModal("add")}
@@ -655,6 +661,16 @@ export default function StaffPage() {
                   Edit Profile
                 </button>
 
+                {isManager && (
+                  <button
+                    className="button ghost"
+                    onClick={() => setPayStaff(selectedStaff)}
+                    style={{ width: "100%", fontSize: 13, padding: "8px 12px" }}
+                  >
+                    Pay history
+                  </button>
+                )}
+
                 <button
                   className="button ghost"
                   style={{ width: "100%", fontSize: 13, padding: "8px 12px", color: "var(--c-f87171)" }}
@@ -666,6 +682,9 @@ export default function StaffPage() {
             </div>
         </ModalShell>
       )}
+
+      {payStaff && <PaidPayoutsModal staff={payStaff} onClose={() => setPayStaff(null)} />}
+      {showPayroll && <PaidPayoutsModal onClose={() => setShowPayroll(false)} />}
 
       {/* Attendance History Modal */}
       {showHistoryModal && historyStaffId !== null && (
@@ -691,16 +710,6 @@ export default function StaffPage() {
           onClose={() => setConfirmDelete(null)}
           confirmLabel="Delete Staff"
           danger
-        />
-      )}
-
-      {showRoles && (
-        <StaffRolesModal
-          onClose={() => {
-            setShowRoles(false);
-            // A rename moves staff to the new name, so the list may have changed.
-            fetchStaffList();
-          }}
         />
       )}
 

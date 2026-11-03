@@ -26,6 +26,7 @@ import { useAuth } from "../AuthContext";
 import TransactionModal from "../components/TransactionModal";
 import ReturnModal from "../components/ReturnModal";
 import { financeDataSince, transactionGet, transactionReturns, type FinanceDataSince } from "../api/tauri";
+import FinanceFromTag from "../components/FinanceFromTag";
 
 const periods = [
   { value: "allTime", label: "All Time" },
@@ -838,6 +839,7 @@ export default function FinancialPage() {
           <p style={{ margin: "4px 0 0", fontSize: 13, color: "var(--c-94a3b8)" }}>
             Track income, operational expenses, payment methods, and net revenue.
           </p>
+          <FinanceFromTag style={{ marginTop: 8 }} />
           {dataSince && (dataSince.first_date || dataSince.cleared_at) && (
             <p style={{ margin: "6px 0 0", fontSize: 12.5, color: "var(--c-cbd5e1)" }}>
               {dataSince.first_date ? (

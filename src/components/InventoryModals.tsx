@@ -538,6 +538,7 @@ export function ReportRemainingModal({
     e.preventDefault();
     setError(null);
     if (remaining > holding.qty_base) return setError(`You hold only ${describeQty(holding.qty_base, holding)}`);
+    if (amount > 0 && method == null) return setError("Choose how the customer paid.");
     setBusy(true);
     try {
       const count = await inventoryReport({

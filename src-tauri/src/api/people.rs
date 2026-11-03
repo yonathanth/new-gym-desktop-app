@@ -24,7 +24,8 @@ pub struct StaffRoleDto {
     pub staff_count: i64,
 }
 
-/// The roles the staff form offers, in display order.
+/// The roles the staff form offers, in display order. The list is fixed (migration
+/// 0074); only Trainer can be assigned to members.
 #[tauri::command]
 pub async fn api_staff_role_list(svc: State<'_, ServiceContext>) -> Result<Vec<StaffRoleDto>, ApiError> {
     let rows = sqlx::query(
@@ -44,151 +45,6 @@ pub async fn api_staff_role_list(svc: State<'_, ServiceContext>) -> Result<Vec<S
             staff_count: r.get(3),
         })
         .collect())
-}
-
-fn clean_role_name(name: &str) -> Result<String, ApiError> {
-    let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
-    if name.is_empty() {
-        return Err(ApiError::Validation("Role name is required".into()));
-    }
-    if name.chars().count() > 40 {
-        return Err(ApiError::Validation("Keep the role name under 40 characters".into()));
-    }
-    Ok(name)
-}
-
-#[tauri::command]
-pub async fn api_staff_role_create(
-    svc: State<'_, ServiceContext>,
-    name: String,
-    is_trainer: bool,
-) -> Result<(), ApiError> {
-    crate::api::error::require_perm(&svc, "staff.manage")?;
-    let name = clean_role_name(&name)?;
-    sqlx::query(
-        "INSERT INTO staff_role (name, is_trainer, sort_order) \
-         VALUES (?, ?, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM staff_role))",
-    )
-    .bind(&name)
-    .bind(is_trainer as i64)
-    .execute(&svc.repo.pool)
-    .await
-    .map_err(|e| {
-        if e.to_string().contains("UNIQUE") {
-            ApiError::Conflict(format!("'{}' already exists", name))
-        } else {
-            db(e)
-        }
-    })?;
-    audit::log(
-        &svc,
-        audit::AREA_STAFF,
-        "create",
-        "staff_role",
-        0,
-        format!("Added role '{}'{}", name, if is_trainer { " (trainer role)" } else { "" }),
-    )
-    .await;
-    Ok(())
-}
-
-/// Renames a role and changes whether it counts as a trainer. Staff holding the old
-/// name are moved to the new one, so a rename never strands anyone.
-#[tauri::command]
-pub async fn api_staff_role_update(
-    svc: State<'_, ServiceContext>,
-    id: i64,
-    name: String,
-    is_trainer: bool,
-) -> Result<(), ApiError> {
-    crate::api::error::require_perm(&svc, "staff.manage")?;
-    let name = clean_role_name(&name)?;
-    let mut tx = svc.repo.pool.begin().await.map_err(db)?;
-    let old: Option<(String,)> = sqlx::query_as("SELECT name FROM staff_role WHERE id = ?")
-        .bind(id)
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(db)?;
-    let Some((old_name,)) = old else {
-        return Err(ApiError::NotFound);
-    };
-    sqlx::query("UPDATE staff_role SET name = ?, is_trainer = ? WHERE id = ?")
-        .bind(&name)
-        .bind(is_trainer as i64)
-        .bind(id)
-        .execute(&mut *tx)
-        .await
-        .map_err(|e| {
-            if e.to_string().contains("UNIQUE") {
-                ApiError::Conflict(format!("'{}' already exists", name))
-            } else {
-                db(e)
-            }
-        })?;
-    sqlx::query(
-        "UPDATE staff SET role = ?, updated_at = CURRENT_TIMESTAMP WHERE LOWER(TRIM(role)) = LOWER(?)",
-    )
-    .bind(&name)
-    .bind(&old_name)
-    .execute(&mut *tx)
-    .await
-    .map_err(db)?;
-    tx.commit().await.map_err(db)?;
-    audit::log(
-        &svc,
-        audit::AREA_STAFF,
-        "update",
-        "staff_role",
-        id,
-        if old_name.eq_ignore_ascii_case(&name) {
-            format!("Role '{}' {} a trainer role", name, if is_trainer { "is now" } else { "is no longer" })
-        } else {
-            format!("Renamed role '{}' to '{}'", old_name, name)
-        },
-    )
-    .await;
-    Ok(())
-}
-
-/// Removes a role from the list. Refused while anyone holds it, so no staff record
-/// is left pointing at a role that no longer appears anywhere.
-#[tauri::command]
-pub async fn api_staff_role_delete(svc: State<'_, ServiceContext>, id: i64) -> Result<(), ApiError> {
-    crate::api::error::require_perm(&svc, "staff.manage")?;
-    let (held,): (i64,) = sqlx::query_as(
-        "SELECT COUNT(*) FROM staff s JOIN staff_role r ON LOWER(TRIM(s.role)) = LOWER(r.name) WHERE r.id = ?",
-    )
-    .bind(id)
-    .fetch_one(&svc.repo.pool)
-    .await
-    .map_err(db)?;
-    if held > 0 {
-        return Err(ApiError::Conflict(format!(
-            "{} staff member{} this role. Move them to another role first.",
-            held,
-            if held == 1 { " has" } else { "s have" }
-        )));
-    }
-    let name: Option<(String,)> = sqlx::query_as("SELECT name FROM staff_role WHERE id = ?")
-        .bind(id)
-        .fetch_optional(&svc.repo.pool)
-        .await
-        .map_err(db)?;
-    sqlx::query("DELETE FROM staff_role WHERE id = ?")
-        .bind(id)
-        .execute(&svc.repo.pool)
-        .await
-        .map_err(db)?;
-    audit::log(
-        &svc,
-        audit::AREA_STAFF,
-        "delete",
-        "staff_role",
-        id,
-        format!("Removed role '{}'", name.map(|(n,)| n).unwrap_or_default()),
-    )
-    .await;
-    Ok(())
 }
 
 #[derive(Debug, Serialize)]
@@ -242,13 +98,40 @@ pub async fn api_member_trainer_get(
     Ok(row.map(|(id, full_name, role)| PersonRefDto { id, full_name, role }))
 }
 
+/// The last day of a running personal-training add-on that holds the member's trainer,
+/// if there is one; the trainer cannot be changed until then.
+#[tauri::command]
+pub async fn api_member_trainer_lock(svc: State<'_, ServiceContext>, member_id: i64) -> Result<Option<String>, ApiError> {
+    Ok(crate::service::payroll::active_pt_lock(&svc.repo.pool, member_id)
+        .await
+        .map_err(ApiError::from)?
+        .map(|(_, _, end)| end.get(..10).unwrap_or(&end).to_string()))
+}
+
 #[tauri::command]
 pub async fn api_member_trainer_set(
     svc: State<'_, ServiceContext>,
     member_id: i64,
     trainer_staff_id: Option<i64>,
 ) -> Result<(), ApiError> {
-    sqlx::query("UPDATE member SET trainer_staff_id = ? WHERE id = ?")
+    // A trainer set by a running personal-training add-on stays until it ends.
+    if let Some((_, locked_to, end)) = crate::service::payroll::active_pt_lock(&svc.repo.pool, member_id)
+        .await
+        .map_err(ApiError::from)?
+    {
+        if trainer_staff_id != Some(locked_to) {
+            return Err(ApiError::Validation(format!(
+                "The trainer comes with this member's personal training until {}. Cancel that add-on to change it.",
+                end.get(..10).unwrap_or(&end)
+            )));
+        }
+    }
+    // Choosing a trainer by hand ends any link to an add-on, unless it is the same one.
+    sqlx::query(
+        "UPDATE member SET trainer_via_subscription_id = CASE WHEN trainer_staff_id IS ? THEN trainer_via_subscription_id END,
+                trainer_staff_id = ? WHERE id = ?",
+    )
+        .bind(trainer_staff_id)
         .bind(trainer_staff_id)
         .bind(member_id)
         .execute(&svc.repo.pool)

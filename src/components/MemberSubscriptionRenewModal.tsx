@@ -109,6 +109,10 @@ export default function MemberSubscriptionRenewModal({
       setError("Give a reason for starting on a different day.");
       return;
     }
+    if (pricePaid > 0 && !paymentMethodId) {
+      setError("Choose how the customer paid.");
+      return;
+    }
 
     setLoading(true);
     setError(null);

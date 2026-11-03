@@ -168,7 +168,7 @@ pub async fn api_discount_usage(
     };
 
     // The same set of transactions feeds the summary and the list.
-    const USES: &str = "FROM \"transaction\" t LEFT JOIN member m ON m.id = t.member_id \
+    const USES: &str = "FROM finance_transaction t LEFT JOIN member m ON m.id = t.member_id \
         WHERE t.transaction_type = 'income' \
           AND COALESCE(t.payment_status, 'paid') NOT IN ('cancelled', 'refunded') \
           AND (t.discount_id = ?1 OR (t.discount_id IS NULL AND t.discount_code = ?2 COLLATE NOCASE))";

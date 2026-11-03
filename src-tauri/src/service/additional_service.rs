@@ -7,6 +7,10 @@ use crate::repository::additional_service::{
 use crate::repository::RepositoryContext;
 use crate::service::financial::{create_transaction, CreateTransactionInput};
 
+/// Refused rather than guessed: a payment booked under a method nobody picked makes
+/// the till count wrong with nothing to show why.
+pub(crate) const PAYMENT_METHOD_REQUIRED: &str = "Choose how the customer paid before recording this charge.";
+
 #[derive(Debug, thiserror::Error, Serialize)]
 pub enum AdditionalServiceError {
     #[error("validation_error: {0}")]
@@ -744,6 +748,15 @@ pub async fn create_member_subscription(
         )));
     }
 
+    // Personal training with a trainer makes them the member's trainer; a second one
+    // with a different trainer waits until the first is cancelled.
+    let personal_training = service.category == "personal_trainer";
+    if let (true, Some(trainer)) = (personal_training, input.trainer_staff_id) {
+        crate::service::payroll::check_pt_trainer(&repo_ctx.pool, input.member_id, trainer, None)
+            .await
+            .map_err(|e| AdditionalServiceError::Validation(e.to_string()))?;
+    }
+
     // The variant's price (or the add-on's own) less any discount. A different price,
     // or dates the variant did not set, is an override.
     let base = variant.as_ref().map(|v| v.price).unwrap_or(service.price);
@@ -771,6 +784,10 @@ pub async fn create_member_subscription(
             return Err(e);
         }
     };
+    if price_paid > 0.0 && input.payment_method_id.is_none() {
+        crate::service::discount::release_use(repo_ctx, discount.as_ref()).await;
+        return Err(AdditionalServiceError::Validation(PAYMENT_METHOD_REQUIRED.into()));
+    }
 
     let inserted = repo::insert_member_additional_subscription(
         &repo_ctx.pool,
@@ -792,18 +809,17 @@ pub async fn create_member_subscription(
             return Err(e.into());
         }
     };
+    if let (true, Some(trainer)) = (personal_training, input.trainer_staff_id) {
+        crate::service::payroll::assign_pt_trainer(&repo_ctx.pool, input.member_id, trainer, rec.id)
+            .await
+            .map_err(|e| AdditionalServiceError::Database(e.to_string()))?;
+    }
 
     // Financial ledger integration: create income transaction if price > 0
     let mut transaction_id = None;
     if price_paid > 0.0 {
-        // Resolve payment method (if none supplied, fallback to first active method e.g. Cash)
-        let resolved_pm_id = match input.payment_method_id {
-            Some(pm_id) => Some(pm_id),
-            None => crate::repository::financial::list_payment_methods(&repo_ctx.pool, false)
-                .await
-                .ok()
-                .and_then(|list| list.into_iter().next().map(|pm| pm.id)),
-        };
+        // Checked above: a payment always carries the method the desk chose.
+        let resolved_pm_id = input.payment_method_id;
 
         // Resolve income category (Subscription)
         let category_id = crate::repository::financial::get_income_category_by_name(
@@ -986,18 +1002,18 @@ pub async fn renew_member_subscription(
         }
     };
 
+    if price_paid > 0.0 && input.payment_method_id.is_none() {
+        crate::service::discount::release_use(repo_ctx, discount.as_ref()).await;
+        return Err(AdditionalServiceError::Validation(PAYMENT_METHOD_REQUIRED.into()));
+    }
+
     // The payment first: if it cannot be saved, nothing about the subscription has
     // changed yet, so there is nothing to put back.
     let mut transaction_id = None;
     if price_paid > 0.0 {
-        // Resolve payment method (if none supplied, fallback to existing or first active method)
-        let resolved_pm_id = match input.payment_method_id.or(existing.payment_method_id) {
-            Some(pm_id) => Some(pm_id),
-            None => crate::repository::financial::list_payment_methods(&repo_ctx.pool, false)
-                .await
-                .ok()
-                .and_then(|list| list.into_iter().next().map(|pm| pm.id)),
-        };
+        // Checked above: the method is the one chosen for this renewal, not the last
+        // sale's or a default.
+        let resolved_pm_id = input.payment_method_id;
 
         // Resolve income category (Renewal or fallback to Subscription)
         let mut category_id = crate::repository::financial::get_income_category_by_name(
@@ -1272,6 +1288,10 @@ pub async fn cancel_member_additional_subscription(
         .map_err(|_| AdditionalServiceError::NotFound(format!("Subscription #{} not found", id)))?;
 
     repo::cancel_member_additional_subscription(&repo_ctx.pool, id, reason.as_deref()).await?;
+    // A cancelled personal-training add-on takes its trainer off the member.
+    crate::service::payroll::release_ended_pt_trainers(&repo_ctx.pool)
+        .await
+        .map_err(|e| AdditionalServiceError::Database(e.to_string()))?;
 
     let updated = repo::get_member_additional_subscription_by_id(&repo_ctx.pool, id).await?;
     Ok(resolve_subscription_dto(Utc::now(), updated))
@@ -1283,7 +1303,26 @@ pub async fn set_member_subscription_trainer(
     id: i64,
     trainer_staff_id: Option<i64>,
 ) -> Result<MemberAdditionalSubscriptionDto, AdditionalServiceError> {
+    let current = repo::get_member_additional_subscription_by_id(&repo_ctx.pool, id).await?;
+    let category: Option<String> = sqlx::query_scalar("SELECT category FROM additional_service WHERE id = ?")
+        .bind(current.additional_service_id)
+        .fetch_optional(&repo_ctx.pool)
+        .await
+        .map_err(|e| AdditionalServiceError::Database(e.to_string()))?;
+    let personal_training = category.as_deref() == Some("personal_trainer");
+    if let (true, Some(trainer)) = (personal_training, trainer_staff_id) {
+        crate::service::payroll::check_pt_trainer(&repo_ctx.pool, current.member_id, trainer, Some(id))
+            .await
+            .map_err(|e| AdditionalServiceError::Validation(e.to_string()))?;
+    }
     repo::set_subscription_trainer(&repo_ctx.pool, id, trainer_staff_id).await?;
+    if personal_training {
+        match trainer_staff_id {
+            Some(trainer) => crate::service::payroll::assign_pt_trainer(&repo_ctx.pool, current.member_id, trainer, id).await,
+            None => crate::service::payroll::release_ended_pt_trainers(&repo_ctx.pool).await.map(|_| ()),
+        }
+        .map_err(|e| AdditionalServiceError::Database(e.to_string()))?;
+    }
     let updated = repo::get_member_additional_subscription_by_id(&repo_ctx.pool, id).await?;
     Ok(resolve_subscription_dto(Utc::now(), updated))
 }

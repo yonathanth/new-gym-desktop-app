@@ -17,6 +17,7 @@ import {
   todayLocalISO,
 } from "../utils/date";
 import { useAttendanceSessionTracking } from "../utils/attendanceSessionConfig";
+import { tint, usePlanColors } from "../utils/planColorsConfig";
 
 type SortKey = "id" | "name" | "due" | "checked_in_at";
 
@@ -40,6 +41,7 @@ export default function AttendancePage() {
   // Add-ons for the members in view: an active membership with a lapsed add-on is
   // exactly what the desk needs to see at check-in.
   const addonsEnabled = useAddonSubscriptions();
+  const planColors = usePlanColors();
   const addonsByMember = useMemberAddonBadges(addonsEnabled ? items.map((it) => it.id) : []);
   const [loading, setLoading] = useState(false);
   const [statsLoading, setStatsLoading] = useState(false);
@@ -514,6 +516,8 @@ export default function AttendancePage() {
                       style={{
                         borderBottom: "1px solid var(--c-222228)",
                         transition: "background 100ms ease",
+                        // The row takes a soft tint of the member's plan color.
+                        background: planColors && it.service_color ? tint(it.service_color, 9) : undefined,
                       }}
                     >
                       <td style={{ padding: "12px 14px" }}>
@@ -540,6 +544,12 @@ export default function AttendancePage() {
                         </span>
                       </td>
                       <td style={{ padding: "12px 14px", color: "var(--c-ffffff)", fontSize: 13 }}>
+                        {planColors && it.service_color && (
+                          <span
+                            aria-hidden="true"
+                            style={{ display: "inline-block", width: 9, height: 9, borderRadius: "50%", background: it.service_color, marginRight: 7 }}
+                          />
+                        )}
                         {it.service_name?.trim() ? it.service_name : "—"}
                         {addonsEnabled && (addonsByMember.get(it.id)?.length ?? 0) > 0 && (
                           <div style={{ marginTop: 5 }}>

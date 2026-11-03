@@ -1,26 +1,35 @@
 import { useAuth } from "../AuthContext";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  smsBalance,
   smsSendSingle,
   smsSendBulk,
   smsSendPersonalized,
   smsHistory,
+  smsRefreshStatuses,
   smsRenewalCandidates,
   smsSendRenewalToMembers,
   memberList,
   serviceList,
   type ServiceDto,
+  type SmsBatchResult,
   type SmsHistoryItem,
   type RenewalCandidateDto,
   type MemberSummaryDto,
 } from "../api/tauri";
 import { formatDate } from "../utils/date";
 import SmsOutreachTab from "../components/SmsOutreachTab";
+import SmsLengthHint from "../components/SmsLengthHint";
 import { useCalendar } from "../CalendarContext";
 
 type Tab = "send" | "renewal" | "outreach" | "history";
 type SendSubMode = "members" | "single" | "bulk";
+
+/** "Sent 12, failed 1: <first reason>" */
+function batchSummary(r: SmsBatchResult): string {
+  return r.failed === 0
+    ? `Sent ${r.sent} SMS.`
+    : `Sent ${r.sent}, failed ${r.failed}${r.first_error ? `: ${r.first_error}` : ""}. See History for each reason.`;
+}
 
 function getErrorMessage(e: unknown, fallback: string): string {
   const err = e as { message?: string; data?: unknown };
@@ -30,12 +39,6 @@ function getErrorMessage(e: unknown, fallback: string): string {
     (err && typeof err === "object" && "message" in err ? String((err as { message: unknown }).message) : null) ??
     String(e);
   msg = msg || fallback;
-  if (msg.includes("Ed25519") || msg.includes("Unsupported signature algorithm")) {
-    msg += " Use an API key from your Afro dashboard (not an Ed25519-signed token).";
-  }
-  if (msg.includes("contact list") || msg.includes("not in any of your contact")) {
-    msg += " Add numbers in Afro dashboard → Contact lists, then try bulk again, or use Single send for one-off numbers.";
-  }
   return msg;
 }
 
@@ -51,8 +54,6 @@ export default function SmsPage() {
   const [activeTab, setActiveTab] = useState<Tab>("send");
   const [sendSubMode, setSendSubMode] = useState<SendSubMode>(canBulk ? "members" : "single");
 
-  const [balance, setBalance] = useState<{ balance: string; estimatedMessages: number } | null>(null);
-  const [balanceLoading, setBalanceLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
@@ -97,26 +98,12 @@ export default function SmsPage() {
     setTimeout(() => setSuccessMessage((prev) => (prev === msg ? null : prev)), 4000);
   };
 
-  const loadBalance = useCallback(async () => {
-    setBalanceLoading(true);
-    try {
-      const b = await smsBalance();
-      setBalance(b);
-    } catch {
-      setBalance(null);
-    } finally {
-      setBalanceLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    loadBalance();
-  }, [loadBalance]);
-
   const loadHistory = useCallback(async () => {
     setHistoryLoading(true);
     setError(null);
     try {
+      // Delivery is looked up first, so what is shown is current; offline it just shows the last known state.
+      await smsRefreshStatuses().catch(() => 0);
       const { items, total } = await smsHistory(
         historyDays,
         historyLimit,
@@ -134,6 +121,14 @@ export default function SmsPage() {
   useEffect(() => {
     if (activeTab === "history") loadHistory();
   }, [activeTab, historyDays, historyPage, loadHistory]);
+
+  // While the history is open and something is still on its way, check again every 30 seconds.
+  const historyHasPending = historyItems.some((h) => h.status === "queued" || h.status === "sent");
+  useEffect(() => {
+    if (activeTab !== "history" || !historyHasPending) return;
+    const id = setInterval(loadHistory, 30_000);
+    return () => clearInterval(id);
+  }, [activeTab, historyHasPending, loadHistory]);
 
   const loadCandidates = useCallback(async () => {
     setCandidatesLoading(true);
@@ -212,6 +207,15 @@ export default function SmsPage() {
     );
   }, [candidates, candidateSearch]);
 
+  /** {name} is counted as the longest selected member's name. */
+  const longestSelectedName = useMemo(
+    () =>
+      memberListForPick
+        .filter((m) => selectedMemberIds.has(m.id))
+        .reduce((a, m) => (m.full_name.trim().length > a.length ? m.full_name.trim() : a), "Abebe Kebede"),
+    [memberListForPick, selectedMemberIds]
+  );
+
   const filteredHistory = useMemo(() => {
     if (!historySearch.trim()) return historyItems;
     const q = historySearch.toLowerCase();
@@ -235,7 +239,7 @@ export default function SmsPage() {
         boxSizing: "border-box",
       }}
     >
-      {/* Top Header & Balance Card */}
+      {/* Top Header */}
       <div
         style={{
           display: "flex",
@@ -251,53 +255,10 @@ export default function SmsPage() {
             SMS Messaging
           </h2>
           <p style={{ margin: "4px 0 0", fontSize: 13, color: "var(--c-94a3b8)" }}>
-            Send messages, automated renewal reminders, and track delivery status.
+            Send messages by hand and track delivery. Automatic messages are set up in Settings → SMS.
           </p>
         </div>
 
-        {/* Balance Status Card */}
-        <div
-          style={{
-            background: "var(--c-141417)",
-            border: "1px solid var(--c-27272e)",
-            borderRadius: 10,
-            padding: "10px 18px",
-            display: "flex",
-            alignItems: "center",
-            gap: 20,
-            boxShadow: "0 4px 16px rgba(var(--rgb-shade), calc(0.2 * var(--shade-k)))",
-          }}
-        >
-          <div>
-            <div style={{ fontSize: 11, fontWeight: 600, color: "var(--c-94a3b8)", textTransform: "uppercase", letterSpacing: "0.05em" }}>
-              SMS Balance
-            </div>
-            <div style={{ fontSize: 16, fontWeight: 700, color: "var(--c-ffffff)" }}>
-              {balance ? balance.balance : balanceLoading ? "..." : "—"}
-            </div>
-          </div>
-
-          <div style={{ width: 1, height: 28, background: "var(--c-27272e)" }} />
-
-          <div>
-            <div style={{ fontSize: 11, fontWeight: 600, color: "var(--c-94a3b8)", textTransform: "uppercase", letterSpacing: "0.05em" }}>
-              Est. SMS
-            </div>
-            <div style={{ fontSize: 16, fontWeight: 700, color: "var(--c-ffffff)" }}>
-              {balance ? balance.estimatedMessages : balanceLoading ? "..." : "—"}
-            </div>
-          </div>
-
-          <button
-            className="button ghost"
-            onClick={loadBalance}
-            title="Refresh balance"
-            disabled={balanceLoading}
-            style={{ width: 30, height: 30, padding: 0, display: "grid", placeItems: "center", borderRadius: 6 }}
-          >
-            <RefreshIcon />
-          </button>
-        </div>
       </div>
 
       {/* Segmented Pill Tabs */}
@@ -639,18 +600,16 @@ export default function SmsPage() {
 
               {/* Right Column: Message Input & Send Button */}
               <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                  <label style={{ fontSize: 13, fontWeight: 600, color: "var(--c-ffffff)" }}>
-                    SMS Content
-                  </label>
-                  <span style={{ fontSize: 11, color: "var(--c-94a3b8)" }}>
-                    {memberMessage.length} chars • {Math.max(1, Math.ceil(memberMessage.length / 160))} SMS
-                  </span>
-                </div>
+                <label style={{ fontSize: 13, fontWeight: 600, color: "var(--c-ffffff)" }}>
+                  SMS Content
+                </label>
 
+                <span style={{ fontSize: 11, color: "var(--c-94a3b8)" }}>
+                  Write {"{name}"} to put each member's name in their message.
+                </span>
                 <textarea
                   className="input"
-                  placeholder="Type your message here..."
+                  placeholder="Hi {name}, ..."
                   rows={8}
                   value={memberMessage}
                   onChange={(e) => setMemberMessage(e.target.value)}
@@ -662,6 +621,7 @@ export default function SmsPage() {
                     height: 280,
                   }}
                 />
+                <SmsLengthHint text={memberMessage.replace(/\{name\}/g, longestSelectedName)} />
 
                 <button
                   className="button"
@@ -674,13 +634,17 @@ export default function SmsPage() {
                       const members = memberListForPick.filter((m) => ids.includes(m.id));
                       const recipients = members.map((m) => ({
                         phone: m.phone_number,
-                        message: memberMessage.trim(),
+                        message: memberMessage.trim().replace(/\{name\}/g, m.full_name.trim()),
+                        member_id: m.id,
                       }));
-                      await smsSendPersonalized(recipients);
-                      setSelectedMemberIds(new Set());
-                      setMemberMessage("");
-                      showSuccess(`SMS dispatched to ${recipients.length} member(s) successfully.`);
-                      loadBalance();
+                      const result = await smsSendPersonalized(recipients);
+                      if (result.failed === 0) {
+                        setSelectedMemberIds(new Set());
+                        setMemberMessage("");
+                        showSuccess(batchSummary(result));
+                      } else {
+                        setError(batchSummary(result));
+                      }
                     } catch (e) {
                       setError(getErrorMessage(e, "Send failed"));
                     } finally {
@@ -712,19 +676,14 @@ export default function SmsPage() {
                   style={{ background: "var(--c-0c0c0e)", borderColor: "var(--c-27272e)" }}
                 />
                 <span style={{ fontSize: 11, color: "var(--c-94a3b8)", display: "block", marginTop: 4 }}>
-                  Enter local or international format (e.g. 2519XXXXXXXX).
+                  Ethio Telecom numbers only, as 09… or 2519…
                 </span>
               </div>
 
               <div>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
-                  <label style={{ fontSize: 13, fontWeight: 600, color: "var(--c-ffffff)" }}>
-                    Message Content
-                  </label>
-                  <span style={{ fontSize: 11, color: "var(--c-94a3b8)" }}>
-                    {singleMessage.length} chars • {Math.max(1, Math.ceil(singleMessage.length / 160))} SMS
-                  </span>
-                </div>
+                <label style={{ display: "block", fontSize: 13, fontWeight: 600, color: "var(--c-ffffff)", marginBottom: 6 }}>
+                  Message Content
+                </label>
                 <textarea
                   className="input"
                   placeholder="Write message to send..."
@@ -733,6 +692,7 @@ export default function SmsPage() {
                   onChange={(e) => setSingleMessage(e.target.value)}
                   style={{ background: "var(--c-0c0c0e)", borderColor: "var(--c-27272e)", resize: "none" }}
                 />
+                <SmsLengthHint text={singleMessage} style={{ marginTop: 6 }} />
               </div>
 
               <button
@@ -745,8 +705,7 @@ export default function SmsPage() {
                     await smsSendSingle(singlePhone.trim(), singleMessage.trim());
                     setSinglePhone("");
                     setSingleMessage("");
-                    showSuccess("Message delivered successfully.");
-                    loadBalance();
+                    showSuccess("Message sent. Its delivery shows in History.");
                   } catch (e) {
                     setError(getErrorMessage(e, "Single send failed"));
                   } finally {
@@ -776,19 +735,14 @@ export default function SmsPage() {
                   style={{ background: "var(--c-0c0c0e)", borderColor: "var(--c-27272e)", resize: "none" }}
                 />
                 <span style={{ fontSize: 11, color: "var(--c-94a3b8)", display: "block", marginTop: 4 }}>
-                  Ensure recipients exist in your Afro SMS dashboard contact list.
+                  Ethio Telecom numbers only (09… or 2519…); Safaricom numbers (07…) are skipped.
                 </span>
               </div>
 
               <div>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
-                  <label style={{ fontSize: 13, fontWeight: 600, color: "var(--c-ffffff)" }}>
-                    Message Content
-                  </label>
-                  <span style={{ fontSize: 11, color: "var(--c-94a3b8)" }}>
-                    {bulkMessage.length} chars
-                  </span>
-                </div>
+                <label style={{ display: "block", fontSize: 13, fontWeight: 600, color: "var(--c-ffffff)", marginBottom: 6 }}>
+                  Message Content
+                </label>
                 <textarea
                   className="input"
                   placeholder="Message to broadcast to all numbers..."
@@ -797,6 +751,7 @@ export default function SmsPage() {
                   onChange={(e) => setBulkMessage(e.target.value)}
                   style={{ background: "var(--c-0c0c0e)", borderColor: "var(--c-27272e)", resize: "none" }}
                 />
+                <SmsLengthHint text={bulkMessage} style={{ marginTop: 6 }} />
               </div>
 
               <button
@@ -811,11 +766,14 @@ export default function SmsPage() {
                   setBulkSending(true);
                   try {
                     const phones = bulkPhones.split(/[\n,]+/).map((s) => s.trim()).filter(Boolean);
-                    await smsSendBulk(phones, bulkMessage.trim());
-                    setBulkPhones("");
-                    setBulkMessage("");
-                    showSuccess(`Bulk SMS sent to ${phones.length} recipient(s).`);
-                    loadBalance();
+                    const result = await smsSendBulk(phones, bulkMessage.trim());
+                    if (result.failed === 0) {
+                      setBulkPhones("");
+                      setBulkMessage("");
+                      showSuccess(batchSummary(result));
+                    } else {
+                      setError(batchSummary(result));
+                    }
                   } catch (e) {
                     setError(getErrorMessage(e, "Bulk send failed"));
                   } finally {
@@ -998,7 +956,6 @@ export default function SmsPage() {
                       showSuccess(
                         `Renewal SMS sent: ${result.success} succeeded, ${result.failed} failed.`
                       );
-                      loadBalance();
                       loadCandidates();
                     } catch (e) {
                       setError(getErrorMessage(e, "Renewal reminders send failed"));
@@ -1018,7 +975,7 @@ export default function SmsPage() {
         </div>
       )}
 
-      {activeTab === "outreach" && <SmsOutreachTab onSent={loadBalance} />}
+      {activeTab === "outreach" && <SmsOutreachTab />}
 
       {/* TAB 3: SMS HISTORY */}
       {activeTab === "history" && (
@@ -1140,6 +1097,11 @@ export default function SmsPage() {
                         </td>
                         <td style={{ padding: "12px 16px", fontSize: 12, fontWeight: 600, color: statusColor, textTransform: "capitalize" }}>
                           {h.status}
+                          {h.error_message && (
+                            <div style={{ fontWeight: 400, fontSize: 11.5, color: "var(--c-fca5a5)", textTransform: "none", marginTop: 2 }}>
+                              {h.error_message}
+                            </div>
+                          )}
                         </td>
                       </tr>
                     );
@@ -1188,10 +1150,3 @@ export default function SmsPage() {
   );
 }
 
-function RefreshIcon() {
-  return (
-    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67" />
-    </svg>
-  );
-}

@@ -3,6 +3,7 @@ import FreezeRuleEditor from "./FreezeRuleEditor";
 import { freezeRuleGet, freezeRuleSet, type FreezeRule } from "../api/tauri";
 import type { CreateServiceInput, GroupPricing, ServiceDto } from "../api/tauri";
 import { serviceCreate, serviceUpdate } from "../api/tauri";
+import ColorPicker from "./ColorPicker";
 
 const categories = [
   "body building",
@@ -209,6 +210,10 @@ export default function ServiceModal({
               </option>
             ))}
           </select>
+        </div>
+
+        <div style={{ marginTop: 10 }}>
+          <ColorPicker value={color} onChange={setColor} />
         </div>
 
         <div style={{ marginTop: 10 }}>

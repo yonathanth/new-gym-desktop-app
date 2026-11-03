@@ -9,6 +9,7 @@ import {
   type ServiceDto,
   type AdditionalServiceCategory,
 } from "../api/tauri";
+import ColorPicker from "./ColorPicker";
 
 interface Props {
   open: boolean;
@@ -49,16 +50,6 @@ function newDraft(name = "", period = "", price = ""): VariantDraft {
   return { key: `new-${draftCounter}`, name, period, price, status: "active" };
 }
 
-const PRESET_COLORS = [
-  "#38bdf8", // sky
-  "#818cf8", // indigo
-  "#c084fc", // purple
-  "#f472b6", // pink
-  "#4ade80", // green
-  "#fbbf24", // amber
-  "#fb923c", // orange
-  "#f87171", // red
-];
 
 export default function AdditionalServiceModal({ open, onClose, service, onSaved }: Props) {
   const [name, setName] = useState("");
@@ -76,7 +67,7 @@ export default function AdditionalServiceModal({ open, onClose, service, onSaved
     freezeRuleGet("addon", service.id).then(setFreezeRule).catch(() => {});
   }, [service, open]);
   const [status, setStatus] = useState<"active" | "inactive">("active");
-  const [color, setColor] = useState(PRESET_COLORS[0]);
+  const [color, setColor] = useState("");
   const [selectedMemberships, setSelectedMemberships] = useState<number[]>([]);
   const [availableMemberships, setAvailableMemberships] = useState<ServiceDto[]>([]);
   const [restrictMemberships, setRestrictMemberships] = useState(false);
@@ -108,7 +99,7 @@ export default function AdditionalServiceModal({ open, onClose, service, onSaved
           : [newDraft("Monthly", "30", String(service.price ?? ""))]
       );
       setStatus((service.status as "active" | "inactive") || "active");
-      setColor(service.color || PRESET_COLORS[0]);
+      setColor(service.color || "");
       if (service.allowed_membership_ids && service.allowed_membership_ids.length > 0) {
         setRestrictMemberships(true);
         setSelectedMemberships(service.allowed_membership_ids);
@@ -122,7 +113,7 @@ export default function AdditionalServiceModal({ open, onClose, service, onSaved
       setDescription("");
       setVariants([newDraft("Monthly", "30")]);
       setStatus("active");
-      setColor(PRESET_COLORS[0]);
+      setColor("");
       setRestrictMemberships(false);
       setSelectedMemberships([]);
     }
@@ -176,7 +167,7 @@ export default function AdditionalServiceModal({ open, onClose, service, onSaved
           category,
           description: description.trim() || null,
           status,
-          color,
+          color: color || null,
           allowed_membership_ids: allowedIds,
           variants: cleaned,
         });
@@ -187,7 +178,7 @@ export default function AdditionalServiceModal({ open, onClose, service, onSaved
           category,
           description: description.trim() || null,
           status,
-          color,
+          color: color || null,
           allowed_membership_ids: allowedIds,
           variants: cleaned,
         });
@@ -476,27 +467,7 @@ export default function AdditionalServiceModal({ open, onClose, service, onSaved
           {/* Color & Status */}
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14 }}>
             <div>
-              <label style={{ display: "block", fontSize: 12.5, fontWeight: 600, color: "var(--c-cbd5e1)", marginBottom: 6 }}>
-                Badge Color
-              </label>
-              <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-                {PRESET_COLORS.map((c) => (
-                  <div
-                    key={c}
-                    onClick={() => setColor(c)}
-                    style={{
-                      width: 22,
-                      height: 22,
-                      borderRadius: "50%",
-                      background: c,
-                      cursor: "pointer",
-                      boxShadow: color === c ? "0 0 0 2px var(--c-ffffff)" : "none",
-                      transform: color === c ? "scale(1.15)" : "scale(1)",
-                      transition: "all 120ms ease",
-                    }}
-                  />
-                ))}
-              </div>
+              <ColorPicker label="Badge color (optional)" value={color} onChange={setColor} />
             </div>
 
             <div>

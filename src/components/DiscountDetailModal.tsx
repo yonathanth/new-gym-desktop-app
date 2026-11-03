@@ -12,6 +12,9 @@ interface DiscountDetailModalProps {
   onEdit: (discount: DiscountDto) => void;
   onToggleStatus: (discount: DiscountDto) => void;
   onDelete: (discountId: number) => void;
+  /** Supervisors and managers only; others just view. */
+  /** Kept for callers; the modal checks services.edit / services.delete itself. */
+  canEdit?: boolean;
 }
 
 export default function DiscountDetailModal({

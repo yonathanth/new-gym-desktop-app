@@ -12,7 +12,6 @@ export interface OptionalMemberFieldsConfig {
   healthMetrics: boolean;
   trainer: boolean;
   registrationFee: boolean;
-  welcomeSms: boolean;
 }
 
 export type OptionalFieldKey = keyof OptionalMemberFieldsConfig;
@@ -101,12 +100,6 @@ export const OPTIONAL_FIELDS_DEFINITIONS: FieldDefinition[] = [
     category: "Add-Ons & Messaging",
     description: "One-time registration fee input on activation",
   },
-  {
-    key: "welcomeSms",
-    label: "Send Welcome SMS",
-    category: "Add-Ons & Messaging",
-    description: "Automated SMS greeting sent upon registration",
-  },
 ];
 
 /** By default, all optional fields are false so registration is minimal & fast */
@@ -123,7 +116,6 @@ export const DEFAULT_OPTIONAL_FIELDS: OptionalMemberFieldsConfig = {
   healthMetrics: false,
   trainer: false,
   registrationFee: false,
-  welcomeSms: false,
 };
 
 const STORAGE_KEY = "member_optional_fields_config";

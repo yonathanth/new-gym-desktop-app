@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { HealthMetricHistoryDto, MemberDto } from "../api/tauri";
 import { healthMetricGetHistory, memberGetById } from "../api/tauri";
+import { METRICS, toDisplay } from "../utils/progressMetrics";
 
 type MetricKey =
   | "weight"
@@ -11,13 +12,13 @@ type MetricKey =
 function metricLabel(k: MetricKey) {
   switch (k) {
     case "weight":
-      return "Weight (lbs)";
+      return "Weight (kg)";
     case "body_fat_percent":
       return "Body Fat (%)";
     case "bmi":
       return "BMI";
     case "muscle_mass":
-      return "Muscle Mass (lbs)";
+      return "Muscle Mass (kg)";
   }
 }
 
@@ -32,6 +33,12 @@ function metricColor(k: MetricKey) {
     case "muscle_mass":
       return "var(--c-f59e0b)";
   }
+}
+
+/** Masses are stored in pounds and shown in kilograms. */
+function shown(key: string, v: unknown): unknown {
+  const def = METRICS.find((m) => m.key === key);
+  return def && typeof v === "number" ? toDisplay(def, v) : v;
 }
 
 function fmt(v: any) {
@@ -234,7 +241,7 @@ export default function HealthMetricsHistoryPage({
     for (const e of history) {
       const t = new Date(e.measured_at).getTime();
       for (const k of keys) {
-        const v = (e as any)[k];
+        const v = shown(k, (e as any)[k]);
         if (typeof v === "number" && Number.isFinite(v)) out[k].push({ x: t, y: v });
       }
     }
@@ -245,13 +252,13 @@ export default function HealthMetricsHistoryPage({
     () =>
       [
         { key: "measured_at", label: "Measured At" },
-        { key: "weight", label: "Weight (lbs)" },
+        { key: "weight", label: "Weight (kg)" },
         { key: "body_fat_percent", label: "Body Fat (%)" },
         { key: "bmi", label: "BMI" },
-        { key: "muscle_mass", label: "Muscle Mass (lbs)" },
-        { key: "lean_body_mass", label: "Lean Body Mass (lbs)" },
-        { key: "bone_mass", label: "Bone Mass (lbs)" },
-        { key: "skeletal_muscle_mass", label: "Skeletal Muscle Mass (lbs)" },
+        { key: "muscle_mass", label: "Muscle Mass (kg)" },
+        { key: "lean_body_mass", label: "Lean Body Mass (kg)" },
+        { key: "bone_mass", label: "Bone Mass (kg)" },
+        { key: "skeletal_muscle_mass", label: "Skeletal Muscle Mass (kg)" },
         { key: "visceral_fat", label: "Visceral Fat" },
         { key: "subcutaneous_fat_percent", label: "Subcutaneous Fat (%)" },
         { key: "protein_percent", label: "Protein (%)" },
@@ -377,7 +384,7 @@ export default function HealthMetricsHistoryPage({
                         .map((c) => (
                           <div key={c.key} className="metric-item">
                             <span className="metric-label">{c.label}</span>
-                            <span className="metric-value">{fmt((e as any)[c.key])}</span>
+                            <span className="metric-value">{fmt(shown(c.key, (e as any)[c.key]))}</span>
                           </div>
                         ))}
                     </div>
@@ -433,7 +440,7 @@ export default function HealthMetricsHistoryPage({
                           >
                             {c.key === "measured_at"
                               ? new Date(e.measured_at).toLocaleString()
-                              : fmt((e as any)[c.key])}
+                              : fmt(shown(c.key, (e as any)[c.key]))}
                           </td>
                         ))}
                       </tr>

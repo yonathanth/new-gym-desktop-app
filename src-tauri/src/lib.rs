@@ -168,8 +168,19 @@ pub fn run() {
             crate::service::sms::run_sms_scheduler_loop(sms_repo).await;
         });
         // Absent and inactive members: from 9:00, once a day / week / month
+        let payroll_repo = outreach_repo.clone();
         tauri::async_runtime::spawn(async move {
             crate::service::sms_outreach::run_scheduler_loop(outreach_repo).await;
+        });
+        // Payroll: payouts kept current, approvals from the website recorded, and
+        // personal-training trainers released when their add-on ends.
+        let online_pay_repo = payroll_repo.clone();
+        tauri::async_runtime::spawn(async move {
+            crate::service::payroll::run_scheduler_loop(payroll_repo).await;
+        });
+        // Online renewals paid on the website: collected into the inbox for staff.
+        tauri::async_runtime::spawn(async move {
+            crate::service::online_payment::run_scheduler_loop(online_pay_repo).await;
         });
       });
 
@@ -400,8 +411,8 @@ pub fn run() {
         crate::api::sms::api_sms_send_single,
         crate::api::sms::api_sms_send_bulk,
         crate::api::sms::api_sms_send_personalized,
-        crate::api::sms::api_sms_balance,
         crate::api::sms::api_sms_history,
+        crate::api::sms::api_sms_refresh_statuses,
         crate::api::sms::api_sms_renewal_candidates,
         crate::api::sms::api_sms_send_renewal_to_members,
         crate::api::sms::api_sms_send_registration_welcome,
@@ -419,6 +430,17 @@ pub fn run() {
         crate::api::user::api_user_create,
         crate::api::user::api_user_update,
         crate::api::user::api_user_update_root,
+        crate::api::user::api_user_set_sign_in_allowed,
+        crate::api::settings::api_finance_start_date_get,
+        crate::api::settings::api_finance_start_date_set,
+        crate::api::payroll::api_payroll_paid,
+        crate::api::payroll::api_payroll_collect_paid,
+        crate::api::online_payment::api_online_payments,
+        crate::api::online_payment::api_online_payments_waiting,
+        crate::api::online_payment::api_online_payments_collect,
+        crate::api::online_payment::api_online_payment_apply,
+        crate::api::online_payment::api_online_payment_reject,
+        crate::api::online_payment::api_online_payment_refunded,
         crate::api::user::api_user_delete,
         crate::api::user::api_user_authenticate,
       crate::api::user::api_user_sign_out,
@@ -437,13 +459,11 @@ pub fn run() {
         crate::api::additional_service::api_additional_service_update,
         crate::api::additional_service::api_additional_service_delete,
         crate::api::people::api_staff_role_list,
-        crate::api::people::api_staff_role_create,
-        crate::api::people::api_staff_role_update,
-        crate::api::people::api_staff_role_delete,
         crate::api::people::api_staff_trainers,
         crate::api::people::api_staff_active_people,
         crate::api::people::api_member_trainer_get,
         crate::api::people::api_member_trainer_set,
+        crate::api::people::api_member_trainer_lock,
         crate::api::people::api_catalog_usage,
         crate::api::freeze::api_freeze_check,
         crate::api::analytics::api_analytics_dashboard,

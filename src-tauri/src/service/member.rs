@@ -98,6 +98,10 @@ pub struct CreateMemberInput {
     pub objective: Option<String>,
     #[serde(default)]
     pub discount_code: Option<String>,
+    /// The plan was already paid online (someone joining from the website): its payment
+    /// is booked as paid then, by SantimPay, at that amount, instead of being charged.
+    #[serde(skip)]
+    pub prepaid: Option<crate::service::status::Prepaid>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -114,7 +118,6 @@ pub struct UpdateMemberInput {
     pub freeze_duration_requested: Option<i64>,
     pub frozen_start_date: Option<DateTime<Utc>>,
     pub frozen_reason: Option<String>,
-    pub payment_method_id: Option<i64>,
     pub goals: Option<String>,
     pub blood_type: Option<String>,
     pub age: Option<i64>,
@@ -530,9 +533,20 @@ async fn create_member_validated(
             includes_trainer: input.includes_trainer,
         };
         let booked = match registration_payments(repo_ctx, &member, &charges).await {
-            Ok(payments) => crate::service::financial::book_payments(repo_ctx, payments)
-                .await
-                .map_err(|e| crate::service::financial::payment_failed_message(&e)),
+            Ok(mut payments) => {
+                if let Some(paid) = &input.prepaid {
+                    for p in payments.iter_mut().filter(|p| p.service_id.is_some()) {
+                        p.amount = paid.amount;
+                        p.transaction_date = paid.paid_at;
+                        p.payment_method_id = paid.payment_method_id;
+                        p.description = p.description.replacen("Subscription payment", "Online subscription payment", 1);
+                        p.notes = Some(paid.note.clone());
+                    }
+                }
+                crate::service::financial::book_payments(repo_ctx, payments)
+                    .await
+                    .map_err(|e| crate::service::financial::payment_failed_message(&e))
+            }
             Err(msg) => Err(msg),
         };
         match booked {
@@ -706,10 +720,6 @@ pub async fn update_member(
     // Get the member before update to detect status changes
     let member_before = repo::get_member_by_id(&repo_ctx.pool, id).await
         .map_err(|_| MemberError::Database)?;
-    // Taken whole so the edit can be put back if it reactivates the member and their
-    // payment then cannot be recorded.
-    let snapshot = repo::snapshot_member(&repo_ctx.pool, id).await?;
-    
     
     // Handle fingerprint template clearing: empty array [] means "clear to null"
     let fingerprint_to_set = match &input.fingerprint_template {
@@ -783,75 +793,12 @@ pub async fn update_member(
     let updated_member = repo::get_member_by_id(&repo_ctx.pool, id).await
         .map_err(|_| MemberError::Database)?;
     
-    // Determine if this edit (directly or via engine) caused activation
+    // An edit never books a payment, even one that makes an inactive member active
+    // again: only admins and supervisors may move the plan or start date, and the
+    // change is audit logged with its reason. Money is taken on the screens built for
+    // it, such as renewal and reactivation.
     let direct_status_changed = updated_member.status != member_before.status;
     let engine_changed = matches!(status_changed_by_engine, Ok(true));
-    // Only treat inactive -> active as an activation that should wire a payment
-    let became_active = member_before.status == "inactive" && updated_member.status == "active";
-    
-    // If member became active, ensure there's an income transaction wired for this subscription
-    if became_active {
-        if let Some(service_id) = updated_member.service_id {
-            // Check existing payment status for this subscription period
-            let needs_payment = match financial_repo::get_payment_status_for_member(
-                &repo_ctx.pool,
-                updated_member.id,
-                updated_member.subscription_start_date,
-                updated_member.subscription_end_date,
-            ).await {
-                Ok((expected, paid, _status)) => paid < expected,
-                Err(_) => true, // On error, be safe and attempt to create a transaction
-            };
-            
-            if needs_payment {
-                if let Ok(service) = service_repo::get_service_by_id(&repo_ctx.pool, service_id).await {
-                    let category_id = financial_repo::get_income_category_by_name(
-                        &repo_ctx.pool,
-                        "Subscription"
-                    ).await.ok().flatten().map(|c| c.id);
-                    
-                    let payment_input = CreateTransactionInput {
-                        transaction_type: "income".to_string(),
-                        amount: service.price,
-                        transaction_date: Utc::now(),
-                        description: format!("Automatic activation payment for {}", service.name),
-                        member_id: Some(updated_member.id),
-                        service_id: Some(service_id),
-                        payment_method_id: input.payment_method_id,
-                        income_category_id: category_id,
-                        payment_status: Some("paid".to_string()),
-                        subscription_period_start: Some(updated_member.subscription_start_date),
-                        subscription_period_end: Some(updated_member.subscription_end_date),
-                        expense_category_id: None,
-                        vendor: None,
-                        receipt_url: None,
-                        notes: None,
-                        reference_transaction_id: None,
-                        original_amount: None,
-                        discount_amount: None,
-                        discount_id: None,
-                        discount_code: None,
-                        additional_service_id: None,
-                        usage_service_id: None,
-                    };
-                    match crate::service::financial::book_payments(repo_ctx, vec![payment_input]).await {
-                        Ok(txs) => link_period_payment(repo_ctx, updated_member.id, &txs).await,
-                        Err(e) => {
-                            repo::restore_member(&repo_ctx.pool, &snapshot).await?;
-                            // The sidecar was told about the edited fingerprint above.
-                            match &member_before.fingerprint_template {
-                                Some(t) => crate::service::FingerprintManagerHandle::update_single_template(id, t),
-                                None => crate::service::FingerprintManagerHandle::delete_single_template(id),
-                            }
-                            return Err(MemberError::Validation(
-                                crate::service::financial::payment_failed_message(&e),
-                            ));
-                        }
-                    }
-                }
-            }
-        }
-    }
     
     // Detect status changes directly from the edit OR via status engine
     if direct_status_changed || engine_changed {

@@ -37,7 +37,7 @@ async fn totals(pool: &SqlitePool, from: &str, to: &str) -> Result<Value, sqlx::
     let revenue = scalar_f64(
         pool,
         &format!(
-            "SELECT CAST(COALESCE(SUM(t.amount), 0) AS REAL) FROM \"transaction\" t \
+            "SELECT CAST(COALESCE(SUM(t.amount), 0) AS REAL) FROM finance_transaction t \
               WHERE {} AND date(t.transaction_date, 'localtime') BETWEEN ?1 AND ?2",
             PAID_INCOME
         ),
@@ -63,7 +63,7 @@ async fn totals(pool: &SqlitePool, from: &str, to: &str) -> Result<Value, sqlx::
     let renewals = scalar_i64(
         pool,
         &format!(
-            "SELECT COUNT(*) FROM \"transaction\" t JOIN income_category ic ON ic.id = t.income_category_id \
+            "SELECT COUNT(*) FROM finance_transaction t JOIN income_category ic ON ic.id = t.income_category_id \
               WHERE {} AND ic.name = 'Renewal' AND t.additional_service_id IS NULL \
                 AND date(t.transaction_date, 'localtime') BETWEEN ?1 AND ?2",
             PAID_INCOME
@@ -142,7 +142,7 @@ async fn by_plan(
     // Same rows as the renewals total: a renewal without a member still counts.
     let renewed: Vec<(i64, String, i64, f64)> = sqlx::query_as(&format!(
         "SELECT {plan} AS pid, {label}, COUNT(*), CAST(COALESCE(SUM(t.amount), 0) AS REAL) \
-           FROM \"transaction\" t JOIN income_category ic ON ic.id = t.income_category_id \
+           FROM finance_transaction t JOIN income_category ic ON ic.id = t.income_category_id \
            LEFT JOIN member m ON m.id = t.member_id \
           WHERE {paid} AND ic.name = 'Renewal' AND t.additional_service_id IS NULL \
             AND date(t.transaction_date, 'localtime') BETWEEN ?1 AND ?2 \
@@ -214,7 +214,7 @@ pub async fn dashboard(repo: &RepositoryContext, from: NaiveDate, to: NaiveDate)
 
     // Series by day.
     let revenue_by_day: Vec<(String, f64)> = sqlx::query_as(&format!(
-        "SELECT date(t.transaction_date, 'localtime') d, CAST(SUM(t.amount) AS REAL) FROM \"transaction\" t \
+        "SELECT date(t.transaction_date, 'localtime') d, CAST(SUM(t.amount) AS REAL) FROM finance_transaction t \
           WHERE {} AND date(t.transaction_date, 'localtime') BETWEEN ?1 AND ?2 GROUP BY d ORDER BY d",
         PAID_INCOME
     ))
@@ -250,7 +250,7 @@ pub async fn dashboard(repo: &RepositoryContext, from: NaiveDate, to: NaiveDate)
                      WHEN t.usage_service_id IS NOT NULL THEN 'Drop-ins' \
                      ELSE COALESCE(ic.name, 'Other') END src, \
                 CAST(SUM(t.amount) AS REAL) \
-           FROM \"transaction\" t LEFT JOIN income_category ic ON ic.id = t.income_category_id \
+           FROM finance_transaction t LEFT JOIN income_category ic ON ic.id = t.income_category_id \
           WHERE {} AND date(t.transaction_date, 'localtime') BETWEEN ?1 AND ?2 \
           GROUP BY src ORDER BY 2 DESC",
         PAID_INCOME
@@ -261,7 +261,7 @@ pub async fn dashboard(repo: &RepositoryContext, from: NaiveDate, to: NaiveDate)
     .await?;
     let revenue_by_method: Vec<(String, f64)> = sqlx::query_as(&format!(
         "SELECT COALESCE(pm.name, 'Unspecified'), CAST(SUM(t.amount) AS REAL) \
-           FROM \"transaction\" t LEFT JOIN payment_method pm ON pm.id = t.payment_method_id \
+           FROM finance_transaction t LEFT JOIN payment_method pm ON pm.id = t.payment_method_id \
           WHERE {} AND date(t.transaction_date, 'localtime') BETWEEN ?1 AND ?2 \
           GROUP BY 1 ORDER BY 2 DESC",
         PAID_INCOME
@@ -386,7 +386,7 @@ pub async fn people(
 
     if kind == "renewed" {
         let base = format!(
-            "FROM \"transaction\" t \
+            "FROM finance_transaction t \
                JOIN income_category ic ON ic.id = t.income_category_id \
                JOIN member m ON m.id = t.member_id \
               WHERE {} AND ic.name = 'Renewal' AND t.additional_service_id IS NULL \

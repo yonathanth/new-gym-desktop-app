@@ -76,6 +76,7 @@ pub const CATALOG: &[PermissionDef] = &[
     p("finance.edit", "Finance", "edit", "Edit transactions", false, false),
     p("finance.delete", "Finance", "delete", "Delete transactions", false, false),
     p("finance.settings", "Finance", "manage", "Payment methods, categories and finance cuts", false, false),
+    p("online_payments.manage", "Finance", "approve", "Reject and refund online payments", true, false),
     admin("finance.reset", "Finance", "manage", "Export and reset the ledger"),
     p("reports.view", "Finance", "view", "Financial reports", false, false),
     // Inventory

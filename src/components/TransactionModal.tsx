@@ -13,6 +13,7 @@ import { parseInputToISO, formatDateForInput, todayLocalISO } from "../utils/dat
 import { useCalendar } from "../CalendarContext";
 import { useMemberSearch } from "../hooks/useMemberSearch";
 import { Chip, ErrorBanner, ModalShell, SegTabs, UI } from "./ui/PageKit";
+import { useSmsOptions } from "../hooks/useSmsOptions";
 
 type Kind = "income" | "expense";
 
@@ -74,7 +75,10 @@ export default function TransactionModal({
   const [periodStart, setPeriodStart] = useState("");
   const [periodEnd, setPeriodEnd] = useState("");
   const [paymentStatus, setPaymentStatus] = useState("paid");
+  const smsOptions = useSmsOptions(open);
   const [sendThankYou, setSendThankYou] = useState(false);
+  // Settings → SMS decides whether the box shows; when it does, it starts ticked.
+  useEffect(() => setSendThankYou(smsOptions.thankYou), [smsOptions.thankYou]);
 
   // Expense: who was paid.
   const [vendor, setVendor] = useState("");
@@ -99,7 +103,7 @@ export default function TransactionModal({
     setPeriodStart("");
     setPeriodEnd("");
     setPaymentStatus("paid");
-    setSendThankYou(false);
+    setSendThankYou(smsOptions.thankYou);
     setVendor("");
     setReceiptUrl("");
     setError(null);
@@ -207,7 +211,7 @@ export default function TransactionModal({
     setSaving(then);
     try {
       const created = await transactionCreate(input);
-      if (isIncome && member && sendThankYou) {
+      if (isIncome && member && smsOptions.thankYou && sendThankYou) {
         smsSendRenewalThankYou(member.id).catch((e) => console.error("Failed to send thank-you SMS:", e));
       }
       onSaved?.(created);
@@ -446,10 +450,12 @@ export default function TransactionModal({
                     </div>
                   </div>
                 )}
-                <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12.5, color: UI.text3, cursor: "pointer" }}>
-                  <input type="checkbox" checked={sendThankYou} onChange={(e) => setSendThankYou(e.target.checked)} style={{ accentColor: "var(--c-ffffff)" }} />
-                  Send a thank-you SMS
-                </label>
+                {smsOptions.thankYou && (
+                  <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12.5, color: UI.text3, cursor: "pointer" }}>
+                    <input type="checkbox" checked={sendThankYou} onChange={(e) => setSendThankYou(e.target.checked)} style={{ accentColor: "var(--c-ffffff)" }} />
+                    Send a thank-you SMS
+                  </label>
+                )}
               </div>
             )}
           </>

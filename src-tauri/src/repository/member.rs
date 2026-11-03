@@ -631,8 +631,7 @@ pub async fn update_member(
     if service_changed || new_subscription_start.is_some() {
         // Editing the plan or start is a correction to the period on record, which keeps
         // its payment and so its value, however far the start moves. Only a member whose
-        // plan had ended starts a new period here, paid for by the reactivation this
-        // edit makes.
+        // plan had ended starts a new period here; the edit books no payment for it.
         let change = if status_before == "inactive" {
             crate::repository::plan_history::PeriodChange::Started
         } else {
@@ -767,13 +766,15 @@ pub struct MemberRenewalRecord {
     pub service_name: Option<String>,
 }
 
-/// Lists all members with subscription end date (active and inactive) for renewal SMS.
-/// Includes 0-days-remaining and inactive so users can send reminders or win-back SMS.
+/// Members a renewal reminder can go to: active, not frozen, with a phone number.
+/// Lapsed members are reached by the inactive-member messages instead.
 pub async fn list_active_members_for_renewal(pool: &SqlitePool) -> Result<Vec<MemberRenewalRecord>, sqlx::Error> {
     sqlx::query_as::<_, MemberRenewalRecord>(
         "SELECT m.id, m.full_name, m.phone_number, m.subscription_end_date, s.name as service_name
          FROM member m
          LEFT JOIN service s ON m.service_id = s.id
+         WHERE m.status = 'active' AND COALESCE(m.frozen, 0) = 0
+           AND TRIM(COALESCE(m.phone_number, '')) <> ''
          ORDER BY m.subscription_end_date ASC",
     )
     .fetch_all(pool)
