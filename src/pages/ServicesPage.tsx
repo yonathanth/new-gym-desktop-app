@@ -24,6 +24,7 @@ import AdditionalServiceModal from "../components/AdditionalServiceModal";
 import UsageServiceModal from "../components/UsageServiceModal";
 import CatalogDeleteModal from "../components/CatalogDeleteModal";
 import PriceHistoryModal from "../components/PriceHistoryModal";
+import { RowMenu } from "../components/InventoryModals";
 import { serviceUpdate, usageServiceUpdate, additionalServiceUpdate } from "../api/tauri";
 import DiscountsTab from "../components/DiscountsTab";
 import { Badge } from "../components/ui/PageKit";
@@ -579,36 +580,13 @@ export default function ServicesPage() {
                           </span>
                         </td>
                         <td style={{ padding: "12px 14px", textAlign: "right" }}>
-                          <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
-                            <button
-                              className="button ghost"
-                              onClick={() => setPriceHistoryFor({ itemType: "service", itemId: s.id, name: s.name })}
-                              style={{ fontSize: 12, padding: "4px 10px" }}
-                            >
-                              Price history
-                            </button>
-                            {canEdit && (
-                              <button
-                                className="button ghost"
-                                onClick={() => {
-                                  setEditing(s);
-                                  setOpenModal(true);
-                                }}
-                                style={{ fontSize: 12, padding: "4px 10px" }}
-                              >
-                                Edit
-                              </button>
-                            )}
-                            {canDelete && (
-                              <button
-                                className="button ghost"
-                                onClick={() => setConfirmDelete(s.id)}
-                                style={{ fontSize: 12, padding: "4px 10px", color: "var(--c-f87171)" }}
-                              >
-                                Delete
-                              </button>
-                            )}
-                          </div>
+                          <RowMenu
+                            items={[
+                              { label: "Price history", onClick: () => setPriceHistoryFor({ itemType: "service", itemId: s.id, name: s.name }) },
+                              ...(canEdit ? [{ label: "Edit", onClick: () => { setEditing(s); setOpenModal(true); } }] : []),
+                              ...(canDelete ? [{ label: "Delete", danger: true, onClick: () => setConfirmDelete(s.id) }] : []),
+                            ]}
+                          />
                         </td>
                       </tr>
                     ))
@@ -842,36 +820,13 @@ export default function ServicesPage() {
                             </span>
                           </td>
                           <td style={{ padding: "12px 14px", textAlign: "right" }}>
-                            <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
-                              <button
-                                className="button ghost"
-                                onClick={() => setPriceHistoryFor({ itemType: "additional_service", itemId: ads.id, name: ads.name })}
-                                style={{ fontSize: 12, padding: "4px 10px" }}
-                              >
-                                Price history
-                              </button>
-                              {canEdit && (
-                                <button
-                                  className="button ghost"
-                                  onClick={() => {
-                                    setEditingAddon(ads);
-                                    setOpenAddonModal(true);
-                                  }}
-                                  style={{ fontSize: 12, padding: "4px 10px" }}
-                                >
-                                  Edit
-                                </button>
-                              )}
-                              {canDelete && (
-                                <button
-                                  className="button ghost"
-                                  onClick={() => setConfirmDeleteAddon(ads.id)}
-                                  style={{ fontSize: 12, padding: "4px 10px", color: "var(--c-f87171)" }}
-                                >
-                                  Delete
-                                </button>
-                              )}
-                            </div>
+                            <RowMenu
+                              items={[
+                                { label: "Price history", onClick: () => setPriceHistoryFor({ itemType: "additional_service", itemId: ads.id, name: ads.name }) },
+                                ...(canEdit ? [{ label: "Edit", onClick: () => { setEditingAddon(ads); setOpenAddonModal(true); } }] : []),
+                                ...(canDelete ? [{ label: "Delete", danger: true, onClick: () => setConfirmDeleteAddon(ads.id) }] : []),
+                              ]}
+                            />
                           </td>
                         </tr>
                       );
@@ -1081,36 +1036,13 @@ export default function ServicesPage() {
                             </span>
                           </td>
                           <td style={{ padding: "12px 14px", textAlign: "right" }}>
-                            <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
-                              <button
-                                className="button ghost"
-                                onClick={() => setPriceHistoryFor({ itemType: "usage_service", itemId: usg.id, name: usg.name })}
-                                style={{ fontSize: 12, padding: "4px 10px" }}
-                              >
-                                Price history
-                              </button>
-                              {canEdit && (
-                                <button
-                                  className="button ghost"
-                                  onClick={() => {
-                                    setEditingUsage(usg);
-                                    setOpenUsageModal(true);
-                                  }}
-                                  style={{ fontSize: 12, padding: "4px 10px" }}
-                                >
-                                  Edit
-                                </button>
-                              )}
-                              {canDelete && (
-                                <button
-                                  className="button ghost"
-                                  onClick={() => setConfirmDeleteUsage(usg.id)}
-                                  style={{ fontSize: 12, padding: "4px 10px", color: "var(--c-f87171)" }}
-                                >
-                                  Delete
-                                </button>
-                              )}
-                            </div>
+                            <RowMenu
+                              items={[
+                                { label: "Price history", onClick: () => setPriceHistoryFor({ itemType: "usage_service", itemId: usg.id, name: usg.name }) },
+                                ...(canEdit ? [{ label: "Edit", onClick: () => { setEditingUsage(usg); setOpenUsageModal(true); } }] : []),
+                                ...(canDelete ? [{ label: "Delete", danger: true, onClick: () => setConfirmDeleteUsage(usg.id) }] : []),
+                              ]}
+                            />
                           </td>
                         </tr>
                       );
