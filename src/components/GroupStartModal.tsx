@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useSponsored } from "../hooks/useSponsored";
 import {
   isGroupPlan,
   memberGroupActivate,
@@ -90,6 +91,8 @@ export default function GroupStartModal({ mode, group, onClose, onDone }: Props)
   const eligible =
     mode === "assign" ? ["pending", "inactive", "active"] : mode === "activate" ? ["pending"] : ["pending", "inactive"];
   // As on the member form: unticked registers everyone pending.
+  // Sponsored offerings are marked; only those allowed can pick one (the backend checks too).
+  const { isSponsored, blocked: sponsoredBlocked } = useSponsored();
   const [activateNow, setActivateNow] = useState(false);
   const [paymentReceived, setPaymentReceived] = useState(true);
   // A pending group that paid when it registered is not charged again unless asked.
@@ -463,9 +466,10 @@ export default function GroupStartModal({ mode, group, onClose, onDone }: Props)
                 style={{ width: "100%", ...INPUT }}
               >
                 {plans.map((p) => (
-                  <option key={p.id} value={p.id}>
+                  <option key={p.id} value={p.id} disabled={sponsoredBlocked("service", p.id)}>
                     {p.name} · {p.group_size} people · {money(Number(p.price))}
                     {p.group_pricing === "per_person" ? " each" : " total"}
+                    {isSponsored("service", p.id) ? " · ★ Sponsored" : ""}
                   </option>
                 ))}
               </select>

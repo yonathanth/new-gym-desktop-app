@@ -4,6 +4,9 @@ import { freezeRuleGet, freezeRuleSet, type FreezeRule } from "../api/tauri";
 import type { CreateServiceInput, GroupPricing, ServiceDto } from "../api/tauri";
 import { serviceCreate, serviceUpdate } from "../api/tauri";
 import ColorPicker from "./ColorPicker";
+import { sponsoredSet } from "../api/tauri";
+import { announceSponsoredChange, useSponsored } from "../hooks/useSponsored";
+import { SponsoredToggle } from "./Sponsored";
 
 const categories = [
   "body building",
@@ -33,6 +36,13 @@ export default function ServiceModal({
   const [color, setColor] = useState<string>("");
   const [description, setDescription] = useState("");
   const [freezeRule, setFreezeRule] = useState<FreezeRule>({ max_days: null, max_count: null, mode: "any" });
+  // Whether people can be put on it freely, or only by those allowed to (see Sponsored).
+  const { isSponsored } = useSponsored();
+  const wasSponsored = initial ? isSponsored("service", initial.id) : false;
+  const [sponsored, setSponsored] = useState(false);
+  useEffect(() => {
+    if (open) setSponsored(wasSponsored);
+  }, [open, wasSponsored]);
 
   useEffect(() => {
     if (!open) return;
@@ -137,6 +147,10 @@ export default function ServiceModal({
         saved = await serviceCreate(payload);
       }
       await freezeRuleSet("membership", saved.id, freezeRule);
+      if (sponsored !== wasSponsored) {
+        await sponsoredSet("service", saved.id, sponsored);
+        announceSponsoredChange();
+      }
       onSaved?.(saved);
       onClose();
     } catch (e: any) {
@@ -285,6 +299,8 @@ export default function ServiceModal({
             />
           </div>
         )}
+
+        <SponsoredToggle checked={sponsored} onChange={setSponsored} noun="plan" />
 
         <div
           style={{

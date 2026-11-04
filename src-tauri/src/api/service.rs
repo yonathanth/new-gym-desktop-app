@@ -4,6 +4,7 @@ use tauri::State;
 use crate::service::service::{create_service, delete_service, list_services, update_service, count_service_categories, CreateServiceInput, ServiceDto, UpdateServiceInput, ServiceCategoryCountDto};
 use crate::service::ServiceContext;
 use crate::service::audit;
+use crate::service::sponsored;
 use super::error::ApiError;
 
 #[derive(Debug, Deserialize)]
@@ -155,4 +156,68 @@ pub async fn api_price_history(
     crate::service::price_history::for_item(&svc.repo.pool, &item_type, item_id)
         .await
         .map_err(|e| ApiError::Database(e.to_string()))
+}
+
+
+/// Refuses to put someone on a sponsored plan, add-on or drop-in unless the signed-in
+/// account may (admins always; others with services.sponsored.assign).
+pub async fn require_sponsored_assign(
+    svc: &ServiceContext,
+    kind: sponsored::Kind,
+    id: i64,
+) -> Result<(), ApiError> {
+    if svc.has_perm(sponsored::ASSIGN_PERM) {
+        return Ok(());
+    }
+    match sponsored::sponsored_name(&svc.repo.pool, kind, id).await {
+        Ok(None) => Ok(()),
+        Ok(Some(name)) => Err(ApiError::Unauthorized(format!(
+            "{} is a sponsored {}. Only an admin, or an account allowed to, can put someone on it.",
+            name,
+            kind.noun()
+        ))),
+        Err(e) => Err(ApiError::Database(e.to_string())),
+    }
+}
+
+/// Which plans, add-ons and drop-in types are sponsored.
+#[tauri::command]
+pub async fn api_sponsored_list(
+    svc: State<'_, ServiceContext>,
+) -> Result<sponsored::SponsoredIds, ApiError> {
+    sponsored::list(&svc.repo.pool).await.map_err(|e| ApiError::Database(e.to_string()))
+}
+
+/// Marks a plan, add-on or drop-in type as sponsored, or not. `item_type` is
+/// "service", "additional_service" or "usage_service".
+#[tauri::command]
+pub async fn api_sponsored_set(
+    svc: State<'_, ServiceContext>,
+    item_type: String,
+    item_id: i64,
+    sponsored: bool,
+) -> Result<(), ApiError> {
+    if !svc.has_perm("services.edit") && !svc.has_perm("services.create") {
+        crate::api::error::require_perm(&svc, "services.edit")?;
+    }
+    let kind = sponsored::Kind::parse(&item_type)
+        .ok_or_else(|| ApiError::Validation(format!("Unknown item type '{}'", item_type)))?;
+    let name = sponsored::set(&svc.repo.pool, kind, item_id, sponsored)
+        .await
+        .map_err(|e| ApiError::Database(e.to_string()))?
+        .ok_or(ApiError::NotFound)?;
+    audit::log(
+        &svc,
+        audit::AREA_SERVICE,
+        "update",
+        &item_type,
+        item_id,
+        if sponsored {
+            format!("Marked the {} {} as sponsored", kind.noun(), name)
+        } else {
+            format!("The {} {} is no longer sponsored", kind.noun(), name)
+        },
+    )
+    .await;
+    Ok(())
 }

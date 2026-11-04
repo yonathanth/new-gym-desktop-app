@@ -1,4 +1,6 @@
 import { useState, useEffect, useMemo } from "react";
+import { useSponsored } from "../hooks/useSponsored";
+import { SponsoredBadge } from "./Sponsored";
 import {
   usageServiceList,
   paymentMethodList,
@@ -45,6 +47,8 @@ export default function RecordServiceUsageModal({
   const calendar = useMemo(() => ({ calendar: mode as "gc" | "et" }), [mode]);
 
   // Customer Type
+  // Sponsored offerings are marked; only those allowed can pick one (the backend checks too).
+  const { isSponsored, blocked: sponsoredBlocked } = useSponsored();
   const [customerType, setCustomerType] = useState<"walk_in" | "member">("walk_in");
 
   // Walk-in fields
@@ -494,15 +498,23 @@ export default function RecordServiceUsageModal({
               ) : (
                 displayedServices.map((s) => {
                   const isSel = selectedServiceIds.includes(s.id);
+                  const sponsored = isSponsored("usage_service", s.id);
+                  const locked = sponsoredBlocked("usage_service", s.id) && !isSel;
                   return (
                     <div
                       key={s.id}
-                      onClick={() => toggleSelectService(s)}
+                      onClick={() => !locked && toggleSelectService(s)}
+                      title={locked ? "Sponsored: only an admin, or an account allowed to, can record this" : undefined}
                       style={{
                         padding: "8px 10px",
                         borderRadius: 8,
-                        cursor: "pointer",
-                        border: isSel ? "2px solid var(--c-ffffff)" : "1px solid var(--c-27272e)",
+                        cursor: locked ? "not-allowed" : "pointer",
+                        opacity: locked ? 0.5 : 1,
+                        border: isSel
+                          ? "2px solid var(--c-ffffff)"
+                          : sponsored
+                            ? "1px solid rgba(251, 191, 36, 0.45)"
+                            : "1px solid var(--c-27272e)",
                         background: isSel
                           ? "linear-gradient(135deg, rgba(var(--rgb-ov), 0.08) 0%, var(--c-16161c) 100%)"
                           : "var(--c-0c0c0e)",
@@ -518,10 +530,12 @@ export default function RecordServiceUsageModal({
                         <span style={{ fontSize: 12, fontWeight: 700, color: isSel ? "var(--c-ffffff)" : "var(--c-e2e8f0)" }}>
                           {s.name}
                         </span>
-                        {isSel && (
+                        {isSel ? (
                           <span style={{ fontSize: 9.5, fontWeight: 800, background: "var(--c-ffffff)", color: "var(--c-000000)", padding: "1px 5px", borderRadius: 6 }}>
                             Selected
                           </span>
+                        ) : (
+                          sponsored && <SponsoredBadge style={{ fontSize: 9, padding: "1px 5px" }} />
                         )}
                       </div>
                       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 6, paddingTop: 4, borderTop: "1px solid rgba(var(--rgb-ov), 0.05)" }}>

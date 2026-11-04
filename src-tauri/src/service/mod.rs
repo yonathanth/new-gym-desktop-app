@@ -110,6 +110,8 @@ pub mod pin;
 pub mod potential_customer;
 pub mod reports;
 pub mod service;
+pub mod sponsored;
+pub mod transaction_note;
 pub mod settings;
 pub mod sms;
 pub mod staff;

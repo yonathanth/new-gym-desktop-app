@@ -20,7 +20,7 @@ pub const CORE_TABLES: &[(&str, &[&str])] = &[
         &[
             "name", "period", "price", "category", "description", "max_usage_count", "usage_type",
             "status", "color", "freeze_max_days", "freeze_min_days", "freeze_max_count",
-            "freeze_rule_mode", "group_size", "group_pricing",
+            "freeze_rule_mode", "group_size", "group_pricing", "is_sponsored",
         ],
     ),
     (
@@ -96,6 +96,8 @@ pub const RECORD_TABLES: &[&str] = &[
     "notification",
     // Who was assigned when each payment was made: the website pays revenue shares by it.
     "payment_staff",
+    // Notes on transactions (0086); permanent, so each goes once.
+    "transaction_note",
     // Inventory (protocol 4; see INVENTORY_TABLES).
     "inventory_item",
     "stock_balance",

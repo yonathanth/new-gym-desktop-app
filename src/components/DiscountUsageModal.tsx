@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { discountUsage, type DiscountDto, type DiscountUsageDto } from "../api/tauri";
+import { useAuth } from "../AuthContext";
 import { useCalendar } from "../CalendarContext";
 import { formatDate } from "../utils/date";
 import FinanceFromTag from "./FinanceFromTag";
@@ -40,6 +41,8 @@ export default function DiscountUsageModal({ discount, onClose }: { discount: Di
   const [error, setError] = useState<string | null>(null);
   const { mode } = useCalendar();
   const calendar = { calendar: mode as "gc" | "et" };
+  // Usage totals are admin figures by default; without the permission the cards are left out.
+  const canTotals = useAuth().can("discounts.usage.view");
 
   useEffect(() => {
     let cancelled = false;
@@ -97,7 +100,7 @@ export default function DiscountUsageModal({ discount, onClose }: { discount: Di
 
         {error && <div style={{ padding: "0 24px 10px", fontSize: 12.5, color: "var(--c-fca5a5)" }}>{error}</div>}
 
-        {data && (
+        {data && canTotals && (
           <div style={{ padding: "0 24px 14px", display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 10 }}>
             <Stat label="Total uses" value={String(data.total_uses)} />
             <Stat

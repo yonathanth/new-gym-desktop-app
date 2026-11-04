@@ -196,6 +196,8 @@ pub fn run() {
       crate::api::service::api_service_delete,
       crate::api::service::api_service_category_counts,
       crate::api::service::api_price_history,
+      crate::api::service::api_sponsored_list,
+      crate::api::service::api_sponsored_set,
         // Member
       crate::api::member::api_member_create,
       crate::api::member::api_member_list,
@@ -312,6 +314,9 @@ pub fn run() {
         crate::api::logs::api_logs_clear_old,
         // Financial
         crate::api::financial::api_transaction_create,
+        crate::api::financial::api_transaction_notes,
+        crate::api::financial::api_transaction_note_counts,
+        crate::api::financial::api_transaction_note_add,
         crate::api::financial::api_transaction_get,
         crate::api::financial::api_transaction_returns,
         crate::api::finance_reset::api_finance_reset_summary,

@@ -100,6 +100,7 @@ pub async fn api_service_usage_record(
     input: RecordServiceUsageInput,
 ) -> Result<ServiceUsageDto, ApiError> {
     crate::api::error::require_perm(&svc, "dropins.record")?;
+    crate::api::service::require_sponsored_assign(&svc, crate::service::sponsored::Kind::DropIn, input.usage_service_id).await?;
     let recorded = record_service_usage(&svc.repo, input)
         .await
         .map_err(ApiError::from)?;
@@ -125,6 +126,9 @@ pub async fn api_service_usage_record_visit(
     input: crate::service::service_usage::RecordVisitInput,
 ) -> Result<Vec<ServiceUsageDto>, ApiError> {
     crate::api::error::require_perm(&svc, "dropins.record")?;
+    for item in &input.items {
+        crate::api::service::require_sponsored_assign(&svc, crate::service::sponsored::Kind::DropIn, item.usage_service_id).await?;
+    }
     let recorded = crate::service::service_usage::record_visit(&svc.repo, input)
         .await
         .map_err(ApiError::from)?;

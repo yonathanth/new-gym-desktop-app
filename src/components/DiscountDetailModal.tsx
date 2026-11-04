@@ -261,12 +261,14 @@ export default function DiscountDetailModal({
               </span>
             </div>
 
-            <div style={{ display: "flex", justifyContent: "space-between", borderBottom: "1px solid var(--c-222228)", paddingBottom: 8 }}>
-              <span style={{ color: "var(--c-a1a1aa)", fontSize: 12.5 }}>Times Redeemed:</span>
-              <span style={{ color: "var(--c-ffffff)", fontWeight: 600, fontSize: 12.5 }}>
-                {discount.times_used} {discount.times_used === 1 ? "time" : "times"}
-              </span>
-            </div>
+            {can("discounts.usage.view") && (
+              <div style={{ display: "flex", justifyContent: "space-between", borderBottom: "1px solid var(--c-222228)", paddingBottom: 8 }}>
+                <span style={{ color: "var(--c-a1a1aa)", fontSize: 12.5 }}>Times Redeemed:</span>
+                <span style={{ color: "var(--c-ffffff)", fontWeight: 600, fontSize: 12.5 }}>
+                  {discount.times_used} {discount.times_used === 1 ? "time" : "times"}
+                </span>
+              </div>
+            )}
 
             <div style={{ display: "flex", justifyContent: "space-between" }}>
               <span style={{ color: "var(--c-a1a1aa)", fontSize: 12.5 }}>Usage Limit:</span>

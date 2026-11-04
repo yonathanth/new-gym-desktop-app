@@ -10,6 +10,9 @@ import {
   type AdditionalServiceCategory,
 } from "../api/tauri";
 import ColorPicker from "./ColorPicker";
+import { sponsoredSet } from "../api/tauri";
+import { announceSponsoredChange, useSponsored } from "../hooks/useSponsored";
+import { SponsoredToggle } from "./Sponsored";
 
 interface Props {
   open: boolean;
@@ -57,6 +60,13 @@ export default function AdditionalServiceModal({ open, onClose, service, onSaved
   const [description, setDescription] = useState("");
   const [variants, setVariants] = useState<VariantDraft[]>([newDraft("Monthly", "30")]);
   const [freezeRule, setFreezeRule] = useState<FreezeRule>({ max_days: null, max_count: null, mode: "any" });
+  // Whether people can be put on it freely, or only by those allowed to (see Sponsored).
+  const { isSponsored } = useSponsored();
+  const wasSponsored = service ? isSponsored("additional_service", service.id) : false;
+  const [sponsored, setSponsored] = useState(false);
+  useEffect(() => {
+    if (open) setSponsored(wasSponsored);
+  }, [open, wasSponsored]);
 
   useEffect(() => {
     if (!open) return;
@@ -172,6 +182,10 @@ export default function AdditionalServiceModal({ open, onClose, service, onSaved
           variants: cleaned,
         });
         await freezeRuleSet("addon", service.id, freezeRule);
+        if (sponsored !== wasSponsored) {
+          await sponsoredSet("additional_service", service.id, sponsored);
+          announceSponsoredChange();
+        }
       } else {
         const created = await additionalServiceCreate({
           name: name.trim(),
@@ -183,6 +197,10 @@ export default function AdditionalServiceModal({ open, onClose, service, onSaved
           variants: cleaned,
         });
         await freezeRuleSet("addon", created.id, freezeRule);
+        if (sponsored !== wasSponsored) {
+          await sponsoredSet("additional_service", created.id, sponsored);
+          announceSponsoredChange();
+        }
       }
       onSaved();
       onClose();
@@ -502,6 +520,8 @@ export default function AdditionalServiceModal({ open, onClose, service, onSaved
           </div>
 
           {/* Associated Memberships Restriction */}
+          <SponsoredToggle checked={sponsored} onChange={setSponsored} noun="add-on" />
+
           <div style={{ borderTop: "1px solid var(--c-27272e)", paddingTop: 14 }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
               <div>

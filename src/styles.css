@@ -102,6 +102,13 @@ body {
   font-size: 13px;
   transition: border-color 140ms ease, box-shadow 140ms ease, background 140ms ease;
 }
+/* Dropdown lists are drawn by the system; without this a select that only sets its
+   text colour shows white options on a white list. */
+select option {
+  background: var(--color-surface-2);
+  color: var(--c-ffffff);
+}
+
 .input:focus,
 .select:focus,
 .textarea:focus {

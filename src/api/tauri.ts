@@ -122,6 +122,23 @@ export async function priceHistory(
   return await invoke<PriceHistoryRow[]>("api_price_history", { itemType, itemId });
 }
 
+export type CatalogItemType = "service" | "additional_service" | "usage_service";
+
+/** Ids of the sponsored plans (service), add-ons and drop-in types. */
+export interface SponsoredIds {
+  plans: number[];
+  addons: number[];
+  dropins: number[];
+}
+
+export async function sponsoredList(): Promise<SponsoredIds> {
+  return await invoke<SponsoredIds>("api_sponsored_list");
+}
+
+export async function sponsoredSet(itemType: CatalogItemType, itemId: number, sponsored: boolean): Promise<void> {
+  await invoke("api_sponsored_set", { itemType, itemId, sponsored });
+}
+
 export async function serviceCategoryCounts(): Promise<
   ServiceCategoryCountDto[]
 > {
@@ -1565,6 +1582,30 @@ export async function clockCheckSetEnabled(enabled: boolean): Promise<void> {
 /** Refunds recorded against one income (negative returns) or expense (positive returns). */
 export async function transactionReturns(id: number): Promise<TransactionDto[]> {
   return await invoke<TransactionDto[]>("api_transaction_returns", { id });
+}
+
+/** A note on a transaction. Permanent: notes can be added but never edited or deleted. */
+export interface TransactionNoteDto {
+  id: number;
+  transaction_id: number;
+  body: string;
+  author_name: string;
+  author_role: string | null;
+  /** "YYYY-MM-DD HH:MM:SS", UTC. */
+  created_at: string;
+}
+
+export async function transactionNotes(transactionId: number): Promise<TransactionNoteDto[]> {
+  return await invoke<TransactionNoteDto[]>("api_transaction_notes", { transactionId });
+}
+
+/** Note counts by transaction id; transactions without notes are left out. */
+export async function transactionNoteCounts(transactionIds: number[]): Promise<Record<number, number>> {
+  return await invoke<Record<number, number>>("api_transaction_note_counts", { transactionIds });
+}
+
+export async function transactionNoteAdd(transactionId: number, body: string): Promise<TransactionNoteDto> {
+  return await invoke<TransactionNoteDto>("api_transaction_note_add", { transactionId, body });
 }
 
 /** Records matching the filters, grouped and counted for the finance cards. No limit. */

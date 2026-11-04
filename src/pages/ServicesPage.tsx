@@ -30,6 +30,8 @@ import DiscountsTab from "../components/DiscountsTab";
 import { Badge } from "../components/ui/PageKit";
 import { useAddonSubscriptions } from "../utils/addonSubscriptionsConfig";
 import { useAuth } from "../AuthContext";
+import { sponsoredRowStyle, useSponsored } from "../hooks/useSponsored";
+import { SponsoredBadge } from "../components/Sponsored";
 
 const membershipCategories = [
   "body building",
@@ -69,6 +71,7 @@ export default function ServicesPage() {
   const canCreate = can("services.create");
   const canEdit = can("services.edit");
   const canDelete = can("services.delete");
+  const { isSponsored } = useSponsored();
   const [priceHistoryFor, setPriceHistoryFor] = useState<{
     itemType: "service" | "additional_service" | "usage_service";
     itemId: number;
@@ -535,6 +538,7 @@ export default function ServicesPage() {
                         style={{
                           borderBottom: "1px solid var(--c-222228)",
                           transition: "background 100ms ease",
+                          ...(isSponsored("service", s.id) ? sponsoredRowStyle : {}),
                         }}
                       >
                         <td style={{ padding: "12px 14px" }}>
@@ -545,6 +549,7 @@ export default function ServicesPage() {
                         <td style={{ padding: "12px 14px", fontWeight: 600, color: "var(--c-ffffff)", fontSize: 13.5 }}>
                           <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                             <span>{s.name}</span>
+                            {isSponsored("service", s.id) && <SponsoredBadge />}
                             {s.group_size != null && (
                               <Badge tone="accent">
                                 <span style={{ textTransform: "none" }}>
@@ -716,6 +721,7 @@ export default function ServicesPage() {
                           style={{
                             borderBottom: "1px solid var(--c-222228)",
                             transition: "background 100ms ease",
+                            ...(isSponsored("additional_service", ads.id) ? sponsoredRowStyle : {}),
                           }}
                         >
                           <td style={{ padding: "12px 14px" }}>
@@ -737,6 +743,7 @@ export default function ServicesPage() {
                               <div>
                                 <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                                   <span style={{ fontWeight: 600, color: "var(--c-ffffff)", fontSize: 13.5 }}>{ads.name}</span>
+                                  {isSponsored("additional_service", ads.id) && <SponsoredBadge />}
                                   <DiscountBadges discounts={getApplicableDiscounts("addon", ads.id)} />
                                 </div>
                                 {ads.description && (
@@ -970,6 +977,7 @@ export default function ServicesPage() {
                           style={{
                             borderBottom: "1px solid var(--c-222228)",
                             transition: "background 100ms ease",
+                            ...(isSponsored("usage_service", usg.id) ? sponsoredRowStyle : {}),
                           }}
                         >
                           <td style={{ padding: "12px 14px" }}>
@@ -991,6 +999,7 @@ export default function ServicesPage() {
                               <div>
                                 <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                                   <span style={{ fontWeight: 600, color: "var(--c-ffffff)", fontSize: 13.5 }}>{usg.name}</span>
+                                  {isSponsored("usage_service", usg.id) && <SponsoredBadge />}
                                   <DiscountBadges discounts={getApplicableDiscounts("drop_in", usg.id)} />
                                 </div>
                                 {usg.description && (

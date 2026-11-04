@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useSponsored } from "../hooks/useSponsored";
 import { listen } from "@tauri-apps/api/event";
 import type {
   MemberDto,
@@ -64,6 +65,8 @@ export default function MemberModal({
   potentialCustomer?: PotentialCustomerDto | null;
   onSaved?: (m: MemberDto) => void;
 }) {
+  // Sponsored offerings are marked; only those allowed can pick one (the backend checks too).
+  const { isSponsored, blocked: sponsoredBlocked } = useSponsored();
   const [fullName, setFullName] = useState("");
   const [phone, setPhone] = useState("");
   const [serviceId, setServiceId] = useState<number | "">("");
@@ -1517,8 +1520,8 @@ export default function MemberModal({
           >
             <option value="">Select service</option>
             {services.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name}
+              <option key={s.id} value={s.id} disabled={sponsoredBlocked("service", s.id) && s.id !== initial?.service_id}>
+                {s.name}{isSponsored("service", s.id) ? " · ★ Sponsored" : ""}
               </option>
             ))}
           </select>
@@ -2156,7 +2159,7 @@ export default function MemberModal({
             </div>
             {lockPeriod && (
               <div style={{ fontSize: 11.5, color: "var(--c-94a3b8)", marginTop: 6, lineHeight: 1.6 }}>
-                Only an admin or supervisor can change the plan, start date or visit count. To
+                Your account can't change the plan, start date or visit count. To
                 extend a membership, use Renew early from the members list.
               </div>
             )}

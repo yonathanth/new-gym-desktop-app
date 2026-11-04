@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useSponsored } from "../hooks/useSponsored";
 import {
   isGroupPlan,
   memberCancelRenewal,
@@ -48,6 +49,8 @@ export default function RenewAheadModal({ memberId, groupName, onClose, onDone }
   const canManageStaff = can("members.override");
   const fieldsConfig = useMemo(() => getMemberFieldsConfig(), []);
 
+  // Sponsored offerings are marked; only those allowed can pick one (the backend checks too).
+  const { isSponsored, blocked: sponsoredBlocked } = useSponsored();
   const [member, setMember] = useState<MemberDto | null>(null);
   const [queued, setQueued] = useState<QueuedPlanDto | null>(null);
   const [services, setServices] = useState<ServiceDto[]>([]);
@@ -247,8 +250,8 @@ export default function RenewAheadModal({ memberId, groupName, onClose, onDone }
               style={field}
             >
               {services.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name} · {s.period} days · {Number(s.price).toLocaleString()} ETB
+                <option key={s.id} value={s.id} disabled={sponsoredBlocked("service", s.id)}>
+                  {s.name} · {s.period} days · {Number(s.price).toLocaleString()} ETB{isSponsored("service", s.id) ? " · ★ Sponsored" : ""}
                 </option>
               ))}
             </select>

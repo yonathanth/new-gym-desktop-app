@@ -42,15 +42,19 @@ import {
   useDeviceOnDeviceIds,
 } from "../utils/accessDevice";
 import { useSmsOptions } from "../hooks/useSmsOptions";
+import { useSponsored } from "../hooks/useSponsored";
 import ConfirmModal from "../components/ConfirmModal";
 
 type StatusFilter = "all" | "active" | "inactive" | "frozen" | "pending";
 
 export default function MembersPage() {
-  // Member totals are a business figure; the cards still work as status filters.
+  // Member totals are a business figure: without the permission the cards show a dash
+  // (they still work as status filters) and the other counts are left out.
   const { can } = useAuth();
   const canStats = can("members.stats.view");
   const canDetail = can("members.detail.view");
+  // Sponsored offerings are marked; only those allowed can pick one (the backend checks too).
+  const { isSponsored, blocked: sponsoredBlocked } = useSponsored();
   // Whether a row's Actions menu would hold anything for this person. Each action is
   // admin/supervisor by default and checked again by the backend.
   const rowHasActions = (status: string) =>
@@ -514,7 +518,7 @@ export default function MembersPage() {
         </div>
 
         <span style={{ fontSize: 13, color: "var(--c-94a3b8)" }}>
-          Showing {items.length} of {filteredTotal} member(s)
+          Showing {items.length}{canStats && <> of {filteredTotal}</>} member(s)
         </span>
       </div>
 
@@ -929,7 +933,7 @@ export default function MembersPage() {
           }}
         >
           <div style={{ fontSize: 13, color: "var(--c-94a3b8)" }}>
-            Showing {items.length === 0 ? 0 : page * limit + 1}–{page * limit + items.length} of {filteredTotal}
+            Showing {items.length === 0 ? 0 : page * limit + 1}–{page * limit + items.length}{canStats && <> of {filteredTotal}</>}
           </div>
           <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
             <button
@@ -1219,8 +1223,8 @@ export default function MembersPage() {
             style={{ background: "var(--c-0c0c0e)", borderColor: "var(--c-27272e)" }}
           >
             {showReactivate.services.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name}
+              <option key={s.id} value={s.id} disabled={sponsoredBlocked("service", s.id)}>
+                {s.name}{isSponsored("service", s.id) ? " · ★ Sponsored" : ""}
               </option>
             ))}
           </select>

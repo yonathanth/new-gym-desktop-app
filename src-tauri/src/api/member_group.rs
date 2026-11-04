@@ -87,6 +87,7 @@ pub async fn api_member_group_create(
     input: CreateGroupInput,
 ) -> Result<MemberGroupDto, ApiError> {
     crate::api::error::require_perm(&svc, "groups.manage")?;
+    crate::api::service::require_sponsored_assign(&svc, crate::service::sponsored::Kind::Plan, input.service_id).await?;
     let pending = !input.activate_now;
     let report = groups::create_group(&svc.repo, input)
         .await
@@ -126,6 +127,7 @@ pub async fn api_member_group_renew(
     input: RenewGroupInput,
 ) -> Result<MemberGroupDto, ApiError> {
     crate::api::error::require_perm(&svc, "groups.manage")?;
+    crate::api::service::require_sponsored_assign(&svc, crate::service::sponsored::Kind::Plan, input.service_id).await?;
     let report = groups::renew_group(&svc.repo, group_id, input)
         .await
         .map_err(ApiError::from)?;
@@ -143,6 +145,7 @@ pub async fn api_member_group_assign_existing(
     input: AssignExistingInput,
 ) -> Result<MemberGroupDto, ApiError> {
     crate::api::error::require_perm(&svc, "groups.manage")?;
+    crate::api::service::require_sponsored_assign(&svc, crate::service::sponsored::Kind::Plan, input.service_id).await?;
     let report = groups::assign_existing(&svc.repo, input)
         .await
         .map_err(ApiError::from)?;

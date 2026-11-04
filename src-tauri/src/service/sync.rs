@@ -10,9 +10,10 @@ use std::time::Instant;
 
 /// The payload version this build sends at most. 2 adds generic records, deletions,
 /// lead statuses and the newer columns of the core tables; 3 adds notification events;
-/// 4 adds inventory, sent as records the API files in its own tables.
+/// 4 adds inventory, sent as records the API files in its own tables; 5 adds a plan's
+/// sponsored flag (an older API refuses fields it does not know).
 /// An API that does not report a version gets version 1, which it is known to accept.
-pub const SYNC_PROTOCOL: u32 = 4;
+pub const SYNC_PROTOCOL: u32 = 5;
 
 /// Unsent notification events older than this are dropped: news that old is no longer
 /// worth a notification, and an API that never takes events must not grow the queue.
@@ -271,6 +272,9 @@ pub struct ServiceSyncData {
     pub group_size: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub group_pricing: Option<String>,
+    /// Protocol 5 only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_sponsored: Option<bool>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -604,7 +608,7 @@ pub async fn collect_pending_changes(
     let service_rows = sqlx::query(
         "SELECT id, name, period, price, category, description, max_usage_count, usage_type, status,
                 color, freeze_max_days, freeze_min_days, freeze_max_count, freeze_rule_mode,
-                group_size, group_pricing, sync_rev
+                group_size, group_pricing, sync_rev, is_sponsored
          FROM service
          WHERE sync_status = 'pending' OR last_synced_at IS NULL
          ORDER BY id
@@ -638,6 +642,7 @@ pub async fn collect_pending_changes(
                 freeze_rule_mode: row.get(13),
                 group_size: row.get(14),
                 group_pricing: row.get(15),
+                is_sponsored: (protocol >= 5).then(|| row.get::<i64, _>(17) != 0),
             }
         })
         .collect();
@@ -1222,6 +1227,14 @@ async fn note_protocol(pool: &SqlitePool, protocol: u32) -> Result<(), SyncError
             .execute(&mut *tx)
             .await?;
         }
+    }
+    // Plans marked sponsored before the website could take the flag went without it.
+    if previous < 5 && protocol >= 5 {
+        sqlx::query(
+            "UPDATE service SET sync_status = 'pending', sync_rev = sync_rev + 1 WHERE is_sponsored = 1",
+        )
+        .execute(&mut *tx)
+        .await?;
     }
     sqlx::query("UPDATE sync_state SET api_protocol = ? WHERE id = 1")
         .bind(protocol as i64)
@@ -2253,6 +2266,39 @@ mod tests {
             mark_synced(&ctx, &payload, &accept_all(&payload)).await.unwrap();
             let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sync_deletion").fetch_one(&pool).await.unwrap();
             assert_eq!(left, 0, "applied deletions leave the queue");
+        });
+    }
+
+    #[test]
+    fn sponsored_flag_goes_only_to_an_api_that_takes_it() {
+        block_on(async {
+            let pool = crate::db::test_pool().await;
+            let ctx = RepositoryContext { pool: pool.clone() };
+            let plan: i64 = sqlx::query_scalar(
+                "INSERT INTO service (name, period, price, category, usage_type, status)
+                 VALUES ('Partner plan', 30, 0, 'monthly', 'unlimited', 'active') RETURNING id",
+            )
+            .fetch_one(&pool).await.unwrap();
+            let first = collect_pending_changes(&ctx, 5).await.unwrap();
+            mark_synced(&ctx, &first, &accept_all(&first)).await.unwrap();
+            assert_eq!(status_of(&pool, "service", plan).await.0, "synced");
+
+            // Turning it on queues the plan again.
+            crate::service::sponsored::set(&pool, crate::service::sponsored::Kind::Plan, plan, true)
+                .await
+                .unwrap();
+            assert_eq!(status_of(&pool, "service", plan).await.0, "pending");
+
+            // An API on protocol 4 would refuse the unknown field.
+            let old = collect_pending_changes(&ctx, 4).await.unwrap();
+            let sent = old.services.iter().find(|s| s.id == plan).unwrap();
+            assert_eq!(sent.is_sponsored, None);
+            assert!(!serde_json::to_string(sent).unwrap().contains("isSponsored"));
+
+            let new = collect_pending_changes(&ctx, 5).await.unwrap();
+            let sent = new.services.iter().find(|s| s.id == plan).unwrap();
+            assert_eq!(sent.is_sponsored, Some(true));
+            assert!(serde_json::to_string(sent).unwrap().contains("\"isSponsored\":true"));
         });
     }
 

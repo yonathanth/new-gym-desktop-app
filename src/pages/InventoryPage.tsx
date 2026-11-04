@@ -230,15 +230,14 @@ export default function InventoryPage() {
       { id: "mine", label: "My stock", count: waitingForMe.length || undefined },
       { id: "store", label: "Store" },
     ];
-    if (manager) list.push({ id: "staff", label: "With staff" });
+    // Beyond their own stock, the desk sees only what the permission matrix gives them.
+    if (can("inventory.staff.view")) list.push({ id: "staff", label: "With staff" });
     list.push({ id: "handovers", label: "Hand-overs", count: pendingAll.length || undefined });
     if (canSales) list.push({ id: "sales", label: "Sales" });
-    list.push(
-      { id: "assets", label: "Assets" },
-      { id: "history", label: "History" },
-    );
+    if (can("inventory.assets.view")) list.push({ id: "assets", label: "Assets" });
+    if (can("inventory.history.view")) list.push({ id: "history", label: "History" });
     return list;
-  }, [manager, canSales, waitingForMe.length, pendingAll.length]);
+  }, [can, canSales, waitingForMe.length, pendingAll.length]);
 
   const headerActions = manager && (
     <>

@@ -127,6 +127,7 @@ pub async fn api_reactivate_member(
     input: ReactivateMemberInput,
 ) -> Result<MemberDto, ApiError> {
     crate::api::error::require_perm(&svc, "members.status")?;
+    crate::api::service::require_sponsored_assign(&svc, crate::service::sponsored::Kind::Plan, input.new_service_id).await?;
     // Renewing alone takes someone out of their group; note which one it was.
     let group = match crate::repository::member_group::current_group_of(&svc.repo.pool, member_id).await {
         Ok(Some(gid)) => crate::repository::member_group::get_group(&svc.repo.pool, gid).await.ok(),

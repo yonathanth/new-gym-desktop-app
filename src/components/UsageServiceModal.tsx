@@ -6,6 +6,9 @@ import {
   type UsageServiceCategory,
 } from "../api/tauri";
 import ColorPicker from "./ColorPicker";
+import { sponsoredSet } from "../api/tauri";
+import { announceSponsoredChange, useSponsored } from "../hooks/useSponsored";
+import { SponsoredToggle } from "./Sponsored";
 
 interface Props {
   open: boolean;
@@ -38,6 +41,13 @@ export default function UsageServiceModal({
   const [price, setPrice] = useState("0");
   const [status, setStatus] = useState<"active" | "inactive">("active");
   const [color, setColor] = useState("");
+  // Whether people can be put on it freely, or only by those allowed to (see Sponsored).
+  const { isSponsored } = useSponsored();
+  const wasSponsored = initial ? isSponsored("usage_service", initial.id) : false;
+  const [sponsored, setSponsored] = useState(false);
+  useEffect(() => {
+    if (open) setSponsored(wasSponsored);
+  }, [open, wasSponsored]);
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -92,14 +102,22 @@ export default function UsageServiceModal({
           status,
           color: color || null,
         });
+        if (sponsored !== wasSponsored) {
+          await sponsoredSet("usage_service", initial.id, sponsored);
+          announceSponsoredChange();
+        }
       } else {
-        await usageServiceCreate({
+        const created = await usageServiceCreate({
           name: cleanName,
           category,
           description: description.trim() || null,
           price: priceNum,
           color: color || null,
         });
+        if (sponsored !== wasSponsored) {
+          await sponsoredSet("usage_service", created.id, sponsored);
+          announceSponsoredChange();
+        }
       }
 
       onSaved();
@@ -280,6 +298,8 @@ export default function UsageServiceModal({
               </select>
             </div>
           )}
+
+          <SponsoredToggle checked={sponsored} onChange={setSponsored} noun="drop-in" />
 
           {/* Footer */}
           <div

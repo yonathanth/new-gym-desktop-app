@@ -40,6 +40,7 @@ pub async fn api_member_create(
     input: CreateMemberInput,
 ) -> Result<MemberDto, ApiError> {
     crate::api::error::require_perm(&svc, "members.create")?;
+    crate::api::service::require_sponsored_assign(&svc, crate::service::sponsored::Kind::Plan, input.service_id).await?;
     let created = create_member(&svc.repo, Some(&app), input)
         .await
         .map_err(ApiError::from)?;
@@ -144,10 +145,13 @@ pub async fn api_member_update(
         let period_changed = input.service_id.is_some()
             || input.subscription_start_date.is_some()
             || input.subscription_used_count.is_some();
+        if let Some(service_id) = input.service_id {
+            crate::api::service::require_sponsored_assign(&svc, crate::service::sponsored::Kind::Plan, service_id).await?;
+        }
         if period_changed {
             if !svc.has_perm("members.override") {
                 return Err(ApiError::Unauthorized(
-                    "Only an admin or supervisor can change a member's plan, start date or visit count. \
+                    "Your account can't change a member's plan, start date or visit count. \
                      To extend a membership, use Renew early."
                         .to_string(),
                 ));

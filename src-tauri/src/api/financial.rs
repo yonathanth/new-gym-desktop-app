@@ -412,3 +412,100 @@ pub async fn api_transaction_summary(
     .await
     .map_err(|e| ApiError::Database(e.to_string()))
 }
+
+// ---------------------------------------------------------------------------
+// Notes on transactions
+// ---------------------------------------------------------------------------
+
+/// Refuses a transaction the signed-in person could not open on the Finance page: an
+/// earlier day without the range permission, or someone else's entry on an own-entries
+/// scope. A missing transaction is NotFound either way.
+async fn require_visible_transaction(svc: &ServiceContext, transaction_id: i64) -> Result<(), ApiError> {
+    let scope = finance_scope(svc)?;
+    let row: Option<(DateTime<Utc>, Option<i64>)> = sqlx::query_as(
+        "SELECT t.transaction_date, r.user_id FROM \"transaction\" t \
+           LEFT JOIN transaction_recorder r ON r.transaction_id = t.id WHERE t.id = ?",
+    )
+    .bind(transaction_id)
+    .fetch_optional(&svc.repo.pool)
+    .await
+    .map_err(|e| ApiError::Database(e.to_string()))?;
+    let (date, recorder) = row.ok_or(ApiError::NotFound)?;
+    if scope == FinanceScope::Range {
+        return Ok(());
+    }
+    let (day_start, day_end) = local_today_utc();
+    let mine = recorder.is_some() && recorder == svc.session().map(|s| s.user_id);
+    if date < day_start || date > day_end || (scope == FinanceScope::OwnToday && !mine) {
+        return Err(ApiError::Unauthorized(
+            "Your account can't see this transaction".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+fn note_error(e: crate::service::transaction_note::NoteError) -> ApiError {
+    use crate::service::transaction_note::NoteError;
+    match e {
+        NoteError::Validation(msg) => ApiError::Validation(msg),
+        NoteError::NotFound => ApiError::NotFound,
+        NoteError::Database(e) => ApiError::Database(e.to_string()),
+    }
+}
+
+/// A transaction's notes, oldest first.
+#[tauri::command]
+pub async fn api_transaction_notes(
+    svc: State<'_, ServiceContext>,
+    transaction_id: i64,
+) -> Result<Vec<crate::service::transaction_note::TransactionNoteDto>, ApiError> {
+    require_visible_transaction(&svc, transaction_id).await?;
+    crate::service::transaction_note::list(&svc.repo.pool, transaction_id)
+        .await
+        .map_err(|e| ApiError::Database(e.to_string()))
+}
+
+/// How many notes each listed transaction has, for the marker in the list. Only counts,
+/// and only for ids the caller already has from the list it was allowed to load.
+#[tauri::command]
+pub async fn api_transaction_note_counts(
+    svc: State<'_, ServiceContext>,
+    transaction_ids: Vec<i64>,
+) -> Result<std::collections::HashMap<i64, i64>, ApiError> {
+    finance_scope(&svc)?;
+    crate::service::transaction_note::counts(&svc.repo.pool, &transaction_ids)
+        .await
+        .map_err(|e| ApiError::Database(e.to_string()))
+}
+
+/// Adds a note to a transaction. Open to every role that can see the transaction;
+/// a note can't be edited or deleted afterwards.
+#[tauri::command]
+pub async fn api_transaction_note_add(
+    svc: State<'_, ServiceContext>,
+    transaction_id: i64,
+    body: String,
+) -> Result<crate::service::transaction_note::TransactionNoteDto, ApiError> {
+    require_visible_transaction(&svc, transaction_id).await?;
+    let session = svc
+        .session()
+        .ok_or_else(|| ApiError::Unauthorized("Sign in to add a note".to_string()))?;
+    let author = crate::service::transaction_note::Author {
+        user_id: Some(session.user_id),
+        name: &session.username,
+        role: Some(&session.role),
+    };
+    let note = crate::service::transaction_note::add(&svc.repo.pool, transaction_id, &body, author)
+        .await
+        .map_err(note_error)?;
+    audit::log(
+        &svc,
+        audit::AREA_FINANCE,
+        "note",
+        "transaction",
+        transaction_id,
+        format!("Added a note to transaction #{}", transaction_id),
+    )
+    .await;
+    Ok(note)
+}

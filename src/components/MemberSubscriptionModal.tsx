@@ -1,4 +1,6 @@
 import { useState, useEffect, useMemo } from "react";
+import { useSponsored } from "../hooks/useSponsored";
+import { SponsoredBadge } from "./Sponsored";
 import {
   additionalServiceList,
   memberSubscriptionCreate,
@@ -47,6 +49,8 @@ export default function MemberSubscriptionModal({
   const { mode } = useCalendar();
   const calendar = useMemo(() => ({ calendar: mode as "gc" | "et" }), [mode]);
 
+  // Sponsored offerings are marked; only those allowed can pick one (the backend checks too).
+  const { isSponsored, blocked: sponsoredBlocked } = useSponsored();
   const [services, setServices] = useState<AdditionalServiceDto[]>([]);
   const [selectedServiceId, setSelectedServiceId] = useState<number | null>(null);
   const [activeSubscribedIds, setActiveSubscribedIds] = useState<number[]>([]);
@@ -382,25 +386,30 @@ export default function MemberSubscriptionModal({
                   {displayedServices.map((s) => {
                     const isSelected = selectedServiceId === s.id;
                     const isAlreadySubscribed = activeSubscribedIds.includes(s.id);
+                    const sponsored = isSponsored("additional_service", s.id);
+                    const locked = sponsoredBlocked("additional_service", s.id);
 
                     return (
                       <div
                         key={s.id}
-                        onClick={() => handleServiceChange(s.id)}
+                        onClick={() => !locked && handleServiceChange(s.id)}
+                        title={locked ? "Sponsored: only an admin, or an account allowed to, can add this" : undefined}
                         style={{
                           borderRadius: 8,
                           padding: "10px 12px",
-                          cursor: isAlreadySubscribed ? "not-allowed" : "pointer",
+                          cursor: isAlreadySubscribed || locked ? "not-allowed" : "pointer",
                           userSelect: "none",
                           display: "flex",
                           flexDirection: "column",
                           justifyContent: "space-between",
                           minHeight: 88,
                           transition: "all 120ms ease",
-                          opacity: isAlreadySubscribed ? 0.5 : 1,
+                          opacity: isAlreadySubscribed || locked ? 0.5 : 1,
                           border: isSelected
                             ? "2px solid var(--c-ffffff)"
-                            : "1px solid var(--c-27272e)",
+                            : sponsored
+                              ? "1px solid rgba(251, 191, 36, 0.45)"
+                              : "1px solid var(--c-27272e)",
                           background: isSelected
                             ? "linear-gradient(135deg, rgba(var(--rgb-ov), 0.08) 0%, var(--c-16161c) 100%)"
                             : "var(--c-0c0c0e)",
@@ -425,7 +434,9 @@ export default function MemberSubscriptionModal({
                               {s.category.replace("_", " ")}
                             </span>
 
-                            {isAlreadySubscribed ? (
+                            {sponsored && !isAlreadySubscribed ? (
+                              <SponsoredBadge style={{ fontSize: 9.5, padding: "1px 6px" }} />
+                            ) : isAlreadySubscribed ? (
                               <span
                                 style={{
                                   fontSize: 10,

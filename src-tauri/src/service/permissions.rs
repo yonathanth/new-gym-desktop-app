@@ -49,12 +49,12 @@ pub const CATALOG: &[PermissionDef] = &[
     p("members.create", "Members", "create", "Register new members", true, true),
     p("members.detail.view", "Members", "view", "Open a member's detail view", true, false),
     p("members.edit", "Members", "edit", "Edit member details", true, false),
-    p("members.renew", "Members", "create", "Renew memberships early and renew add-ons", true, false),
-    p("members.freeze", "Members", "edit", "Freeze and unfreeze memberships", true, false),
-    p("members.status", "Members", "approve", "Activate, deactivate and reactivate members", true, false),
+    p("members.renew", "Members", "create", "Renew memberships early and renew add-ons", true, true),
+    p("members.freeze", "Members", "edit", "Freeze and unfreeze memberships", true, true),
+    p("members.status", "Members", "approve", "Activate, deactivate and reactivate members", true, true),
     p("members.stats.view", "Members", "view", "Member totals (total, active, inactive, frozen)", false, false),
     p("members.payments.view", "Members", "view", "A member's payment history", true, false),
-    p("members.override", "Members", "approve", "Change plan, start date or visits; cancel renewals; correct dates", true, false),
+    p("members.override", "Members", "approve", "Change plan, start date or visits; cancel renewals; correct dates", true, true),
     p("members.delete", "Members", "delete", "Delete members", false, false),
     // Services
     p("services.view", "Services", "view", "See plans, add-ons, drop-in types and discounts", true, true),
@@ -62,6 +62,7 @@ pub const CATALOG: &[PermissionDef] = &[
     p("services.edit", "Services", "edit", "Edit plans, add-ons, drop-in types and discounts", false, false),
     p("services.delete", "Services", "delete", "Delete plans, add-ons, drop-in types and discounts", false, false),
     p("dropins.record", "Services", "create", "Record drop-in visits", true, true),
+    p("services.sponsored.assign", "Services", "approve", "Put people on sponsored plans, add-ons and drop-ins", false, false),
     // Groups
     p("groups.manage", "Groups", "manage", "Create, renew and change groups", true, false),
     // Prospects
@@ -82,6 +83,9 @@ pub const CATALOG: &[PermissionDef] = &[
     // Inventory
     p("inventory.manage", "Inventory", "manage", "Verify stock counts", true, false),
     p("inventory.sales.view", "Inventory", "view", "Inventory sales and money", false, false),
+    p("inventory.staff.view", "Inventory", "view", "Stock held by each member of staff", true, false),
+    p("inventory.assets.view", "Inventory", "view", "Gym assets (equipment and other non-sale items)", true, false),
+    p("inventory.history.view", "Inventory", "view", "Full stock history", true, false),
     // Staff and accounts
     p("staff.view", "Staff", "view", "See staff and staff attendance", true, false),
     p("staff.manage", "Staff", "manage", "Add and edit staff and staff roles", true, false),
@@ -241,18 +245,25 @@ mod tests {
         assert!(staff.contains("finance.view.own_today"));
         assert!(!staff.contains("members.edit"));
         assert!(!staff.contains("members.detail.view"));
+        // The members Actions menu is open to the desk; details and editing are not.
         for key in ["members.renew", "members.freeze", "members.status", "members.override"] {
-            assert!(!staff.contains(key), "{} is for admins and supervisors", key);
+            assert!(staff.contains(key), "{} is in the desk's Actions menu", key);
             assert!(role_defaults("supervisor").contains(key));
         }
         assert!(!staff.contains("finance.view.today"));
         assert!(!staff.contains("services.create"));
+        assert!(!staff.contains("services.sponsored.assign"));
+        assert!(!role_defaults("supervisor").contains("services.sponsored.assign"));
         let sup = role_defaults("supervisor");
         assert!(sup.contains("members.override"));
         assert!(sup.contains("members.edit") && sup.contains("members.detail.view"));
         assert!(!sup.contains("analytics.view"));
         assert!(!sup.contains("services.delete"));
         assert!(role_defaults("someone_new").contains("members.view"));
+        for key in ["inventory.staff.view", "inventory.assets.view", "inventory.history.view"] {
+            assert!(!staff.contains(key), "{} is not the desk's business by default", key);
+            assert!(sup.contains(key));
+        }
     }
 
     #[test]

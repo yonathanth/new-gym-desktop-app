@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { save } from "@tauri-apps/plugin-dialog";
 import { writeFile } from "@tauri-apps/plugin-fs";
 import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
@@ -25,7 +25,8 @@ import { useMemberSearch } from "../hooks/useMemberSearch";
 import { useAuth } from "../AuthContext";
 import TransactionModal from "../components/TransactionModal";
 import ReturnModal from "../components/ReturnModal";
-import { financeDataSince, transactionGet, transactionReturns, type FinanceDataSince } from "../api/tauri";
+import { financeDataSince, transactionGet, transactionNoteCounts, transactionReturns, type FinanceDataSince } from "../api/tauri";
+import TransactionNotes from "../components/TransactionNotes";
 import FinanceFromTag from "../components/FinanceFromTag";
 
 const periods = [
@@ -228,6 +229,14 @@ export default function FinancialPage() {
   const [activeTab, setActiveTab] = useState<FinancialTab>("all");
   const [selectedPeriod, setSelectedPeriod] = useState<PeriodValue>("today");
   const [transactions, setTransactions] = useState<TransactionDto[]>([]);
+  // Notes per listed transaction, for the marker beside the description.
+  const [noteCounts, setNoteCounts] = useState<Record<number, number>>({});
+  const loadNoteCounts = useCallback((txs: TransactionDto[]) => {
+    if (txs.length === 0) return setNoteCounts({});
+    transactionNoteCounts(txs.map((t) => t.id))
+      .then(setNoteCounts)
+      .catch(() => setNoteCounts({}));
+  }, []);
   const [summaryGroups, setSummaryGroups] = useState<TransactionSummaryGroup[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -457,6 +466,7 @@ export default function FinancialPage() {
         const txs = await transactionList(params);
         if (!mounted) return;
         setTransactions(txs);
+        loadNoteCounts(txs);
       } catch (e: any) {
         if (!mounted) return;
         setError(e?.message || "Failed to load transactions");
@@ -1420,6 +1430,27 @@ export default function FinancialPage() {
                         </td>
                         <td style={{ padding: "12px 14px", color: "var(--c-ffffff)", fontSize: 13 }}>
                           {tx.description || "—"}
+                          {noteCounts[tx.id] > 0 && (
+                            <span
+                              title={`${noteCounts[tx.id]} note${noteCounts[tx.id] === 1 ? "" : "s"}`}
+                              style={{
+                                marginLeft: 8,
+                                display: "inline-flex",
+                                alignItems: "center",
+                                gap: 3,
+                                fontSize: 11,
+                                fontWeight: 600,
+                                color: "var(--c-94a3b8)",
+                                border: "1px solid var(--c-27272e)",
+                                borderRadius: 999,
+                                padding: "1px 7px",
+                                verticalAlign: "middle",
+                              }}
+                            >
+                              <NoteIcon />
+                              {noteCounts[tx.id]}
+                            </span>
+                          )}
                         </td>
                         <td style={{ padding: "12px 14px", color: "var(--c-cbd5e1)", fontSize: 13 }}>
                           {payerName(tx) || "—"}
@@ -1822,6 +1853,11 @@ export default function FinancialPage() {
               <ReturnsSection record={detailsTransaction} returns={detailReturns} calendar={calendar} onOpen={setDetailsTransaction} />
             )}
 
+            <TransactionNotes
+              transactionId={detailsTransaction.id}
+              onAdded={() => setNoteCounts((c) => ({ ...c, [detailsTransaction.id]: (c[detailsTransaction.id] ?? 0) + 1 }))}
+            />
+
             {/* A return links back to the record it returns. */}
             {detailOriginal && (
               <button
@@ -1892,6 +1928,14 @@ export default function FinancialPage() {
 }
 
 /** Reversals recorded against an income or expense, with what is left to reverse. */
+function NoteIcon() {
+  return (
+    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+    </svg>
+  );
+}
+
 function ReturnsSection({
   record,
   returns,

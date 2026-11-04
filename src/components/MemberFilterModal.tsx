@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useAuth } from "../AuthContext";
 import {
   additionalServiceList,
   memberList,
@@ -117,6 +118,8 @@ export default function MemberFilterModal({
   onApply: (filter: MemberFilter, labels: FilterLabels) => void;
   onClose: () => void;
 }) {
+  // Member totals are a business figure; without the permission only "none match" shows.
+  const canStats = useAuth().can("members.stats.view");
   const [draft, setDraft] = useState<MemberFilter>(initial);
   const [addons, setAddons] = useState<AdditionalServiceDto[]>([]);
   const [trainers, setTrainers] = useState<PersonRefDto[]>([]);
@@ -295,7 +298,11 @@ export default function MemberFilterModal({
           }}
         >
           <span style={{ fontSize: 12.5, color: "var(--c-94a3b8)", flex: 1 }}>
-            {preview == null ? "Counting…" : `${preview} member${preview === 1 ? "" : "s"} match`}
+            {!canStats
+              ? preview === 0 && "No members match"
+              : preview == null
+                ? "Counting…"
+                : `${preview} member${preview === 1 ? "" : "s"} match`}
           </span>
           <button type="button" className="button ghost" onClick={onClose} style={{ fontSize: 13 }}>
             Cancel
@@ -307,7 +314,7 @@ export default function MemberFilterModal({
             disabled={preview === 0}
             style={{ fontSize: 13, fontWeight: 600 }}
           >
-            {preview == null ? "Apply" : `Show ${preview} member${preview === 1 ? "" : "s"}`}
+            {preview == null || !canStats ? "Apply" : `Show ${preview} member${preview === 1 ? "" : "s"}`}
           </button>
         </div>
       </div>

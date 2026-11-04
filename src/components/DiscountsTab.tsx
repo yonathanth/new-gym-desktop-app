@@ -17,6 +17,7 @@ export default function DiscountsTab() {
   const canCreate = can("services.create");
   const canEdit = can("services.edit");
   const canDelete = can("services.delete");
+  const canUsageTotals = can("discounts.usage.view");
   const { mode } = useCalendar();
   const calendar = useMemo(() => ({ calendar: mode as "gc" | "et" }), [mode]);
 
@@ -134,10 +135,12 @@ export default function DiscountsTab() {
           <div style={{ fontSize: 22, fontWeight: 700, color: "var(--c-fbbf24)", marginTop: 4 }}>{expiredCount}</div>
         </div>
 
-        <div style={{ background: "rgba(var(--rgb-ov), 0.03)", border: "1px solid var(--c-27272a)", borderRadius: 10, padding: "12px 16px" }}>
-          <div style={{ fontSize: 11.5, color: "var(--c-a1a1aa)", textTransform: "uppercase", letterSpacing: "0.05em" }}>Total Redemptions</div>
-          <div style={{ fontSize: 22, fontWeight: 700, color: "var(--c-ffffff)", marginTop: 4 }}>{totalRedemptions}</div>
-        </div>
+        {canUsageTotals && (
+          <div style={{ background: "rgba(var(--rgb-ov), 0.03)", border: "1px solid var(--c-27272a)", borderRadius: 10, padding: "12px 16px" }}>
+            <div style={{ fontSize: 11.5, color: "var(--c-a1a1aa)", textTransform: "uppercase", letterSpacing: "0.05em" }}>Total Redemptions</div>
+            <div style={{ fontSize: 22, fontWeight: 700, color: "var(--c-ffffff)", marginTop: 4 }}>{totalRedemptions}</div>
+          </div>
+        )}
       </div>
 
       {/* Action Bar: Search, Filters & New Discount Button */}

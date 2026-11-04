@@ -309,7 +309,7 @@ export default function MemberSubscriptionRenewModal({
             {restartsAfterLapse
               ? "Starts after the current end, so this begins a new period."
               : "Extends the current period from this date."}
-            {!canManageStaff && " Only an admin or supervisor can choose a different start."}
+            {!canManageStaff && " Your account can't choose a different start."}
           </div>
           {startMoved && (
             <div>

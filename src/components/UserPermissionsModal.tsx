@@ -163,10 +163,11 @@ export default function UserPermissionsModal({
                             <span style={{ fontSize: 12, color: "var(--c-94a3b8)" }}>Admins only</span>
                           ) : (
                             <select
+                              className="select"
                               value={choices[r.key] ?? "default"}
                               disabled={saving}
                               onChange={(e) => setChoices((c) => ({ ...c, [r.key]: e.target.value as Choice }))}
-                              style={{ fontSize: 12, padding: "3px 6px" }}
+                              style={{ width: "auto", fontSize: 12, padding: "4px 8px" }}
                             >
                               <option value="default">Role default</option>
                               <option value="grant">Allow</option>
