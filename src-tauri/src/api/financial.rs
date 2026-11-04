@@ -453,14 +453,15 @@ fn note_error(e: crate::service::transaction_note::NoteError) -> ApiError {
     }
 }
 
-/// A transaction's notes, oldest first.
+/// A transaction's notes the signed-in role may see (its own rank and below), oldest first.
 #[tauri::command]
 pub async fn api_transaction_notes(
     svc: State<'_, ServiceContext>,
     transaction_id: i64,
 ) -> Result<Vec<crate::service::transaction_note::TransactionNoteDto>, ApiError> {
     require_visible_transaction(&svc, transaction_id).await?;
-    crate::service::transaction_note::list(&svc.repo.pool, transaction_id)
+    let rank = crate::service::transaction_note::rank(&svc.role());
+    crate::service::transaction_note::list(&svc.repo.pool, transaction_id, rank)
         .await
         .map_err(|e| ApiError::Database(e.to_string()))
 }
@@ -473,7 +474,8 @@ pub async fn api_transaction_note_counts(
     transaction_ids: Vec<i64>,
 ) -> Result<std::collections::HashMap<i64, i64>, ApiError> {
     finance_scope(&svc)?;
-    crate::service::transaction_note::counts(&svc.repo.pool, &transaction_ids)
+    let rank = crate::service::transaction_note::rank(&svc.role());
+    crate::service::transaction_note::counts(&svc.repo.pool, &transaction_ids, rank)
         .await
         .map_err(|e| ApiError::Database(e.to_string()))
 }
