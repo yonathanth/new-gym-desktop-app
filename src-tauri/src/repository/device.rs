@@ -25,13 +25,17 @@ pub struct DeviceTerminalRecord {
     /// fingerprint write-backs because those uploads carry no version of their own.
     pub fp_version: Option<String>,
     pub is_primary: i64,
+    /// DS-F881: highest recognition RecordID already collected (0087).
+    pub last_record_id: Option<i64>,
+    /// DS-F881: the terminal offered for enrolment by default (0087).
+    pub is_enroll_default: i64,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
 
 const TERMINAL_SELECT: &str = "SELECT id, name, kind, enabled, transport, ip_address, port, \
      serial_number, comm_key, push_server_port, unlock_duration_ms, last_seen_at, last_error, \
-     last_roster_query_at, sync_paused, fp_version, is_primary, created_at, updated_at FROM device_terminal";
+     last_roster_query_at, sync_paused, fp_version, is_primary, last_record_id, is_enroll_default, created_at, updated_at FROM device_terminal";
 
 /// Records the template version the device announced at registration.
 pub async fn set_fp_version(
@@ -147,6 +151,151 @@ pub async fn update_connection(
     }
 
     get_by_id(pool, id).await?.ok_or(sqlx::Error::RowNotFound)
+}
+
+/// Every terminal of one kind, primary first.
+///
+/// The SenseFace paths only ever read the primary row. Kinds that run several
+/// terminals side by side (the DS-F881) read the whole list from here.
+pub async fn list_by_kind(
+    pool: &SqlitePool,
+    kind: &str,
+) -> Result<Vec<DeviceTerminalRecord>, sqlx::Error> {
+    sqlx::query_as::<_, DeviceTerminalRecord>(&format!(
+        "{} WHERE kind = ? ORDER BY is_primary DESC, id ASC",
+        TERMINAL_SELECT
+    ))
+    .bind(kind)
+    .fetch_all(pool)
+    .await
+}
+
+/// Adds a secondary terminal. Never the primary: that row is seeded once and is what
+/// the rest of the app reads to decide which device type the gym runs.
+pub async fn insert_secondary(
+    pool: &SqlitePool,
+    name: &str,
+    kind: &str,
+    ip_address: &str,
+    port: i64,
+    comm_key: Option<&str>,
+) -> Result<DeviceTerminalRecord, sqlx::Error> {
+    let result = sqlx::query(
+        "INSERT INTO device_terminal (name, kind, enabled, ip_address, port, comm_key, is_primary) \
+         VALUES (?, ?, 1, ?, ?, ?, 0)",
+    )
+    .bind(name)
+    .bind(kind)
+    .bind(ip_address)
+    .bind(port)
+    .bind(comm_key)
+    .execute(pool)
+    .await?;
+
+    get_by_id(pool, result.last_insert_rowid())
+        .await?
+        .ok_or(sqlx::Error::RowNotFound)
+}
+
+/// Updates the fields a DS-F881 terminal is configured by. Leaves kind, primary flag
+/// and the SenseFace-only columns alone.
+pub async fn update_network_terminal(
+    pool: &SqlitePool,
+    id: i64,
+    name: &str,
+    ip_address: &str,
+    port: i64,
+    comm_key: Option<&str>,
+) -> Result<DeviceTerminalRecord, sqlx::Error> {
+    let result = sqlx::query(
+        "UPDATE device_terminal SET name = ?, ip_address = ?, port = ?, comm_key = ?, \
+         updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+    )
+    .bind(name)
+    .bind(ip_address)
+    .bind(port)
+    .bind(comm_key)
+    .bind(id)
+    .execute(pool)
+    .await?;
+
+    if result.rows_affected() == 0 {
+        return Err(sqlx::Error::RowNotFound);
+    }
+    get_by_id(pool, id).await?.ok_or(sqlx::Error::RowNotFound)
+}
+
+/// Records the serial number a terminal reported, so two entries pointing at the same
+/// physical device are caught by the unique index instead of silently doubling up.
+pub async fn set_serial_number(
+    pool: &SqlitePool,
+    id: i64,
+    serial: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE device_terminal SET serial_number = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+    )
+    .bind(serial)
+    .bind(id)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Moves a terminal's scan cursor forward. Never backward: a stale reader finishing
+/// late must not make the next pass collect the same scans again.
+pub async fn advance_record_cursor(
+    pool: &SqlitePool,
+    id: i64,
+    record_id: i64,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE device_terminal SET last_record_id = ? \
+         WHERE id = ? AND (last_record_id IS NULL OR last_record_id < ?)",
+    )
+    .bind(record_id)
+    .bind(id)
+    .bind(record_id)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Makes one terminal the default for enrolment and clears the flag on the others of
+/// its kind, in one statement so there is never a moment with two defaults.
+pub async fn set_enroll_default(pool: &SqlitePool, id: i64, kind: &str) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE device_terminal SET is_enroll_default = CASE WHEN id = ? THEN 1 ELSE 0 END, \
+         updated_at = CURRENT_TIMESTAMP WHERE kind = ?",
+    )
+    .bind(id)
+    .bind(kind)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// How much history hangs off a terminal. Deleting the row cascades to its door log,
+/// enrolments and command queue, so removal is only allowed while these are all zero.
+pub async fn history_count(pool: &SqlitePool, id: i64) -> Result<i64, sqlx::Error> {
+    let (count,): (i64,) = sqlx::query_as(
+        "SELECT (SELECT COUNT(*) FROM door_event_log WHERE terminal_id = ?1) \
+              + (SELECT COUNT(*) FROM device_enrollment WHERE terminal_id = ?1) \
+              + (SELECT COUNT(*) FROM attendance WHERE source_terminal_id = ?1)",
+    )
+    .bind(id)
+    .fetch_one(pool)
+    .await?;
+    Ok(count)
+}
+
+/// Removes a secondary terminal. The primary row can never be deleted here.
+pub async fn delete_secondary(pool: &SqlitePool, id: i64) -> Result<bool, sqlx::Error> {
+    let result = sqlx::query("DELETE FROM device_terminal WHERE id = ? AND is_primary = 0")
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(result.rows_affected() > 0)
 }
 
 /// Records that the terminal was heard from. Called by the device layer, not the UI.

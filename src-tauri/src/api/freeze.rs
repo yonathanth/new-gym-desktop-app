@@ -50,7 +50,11 @@ pub async fn api_freeze_rule_set(
     plan_id: i64,
     rule: FreezeRule,
 ) -> Result<(), ApiError> {
-    crate::api::error::require_perm(&svc, "settings.manage")?;
+    // A plan's freeze rule is saved with the plan from the service and add-on forms,
+    // so whoever may create or edit plans may set it; settings.manage still may too.
+    if !svc.has_perm("services.create") && !svc.has_perm("services.edit") {
+        crate::api::error::require_perm(&svc, "settings.manage")?;
+    }
     let before = freeze_rules::get_rule(&svc.repo, &kind, plan_id).await.map_err(db)?;
     freeze_rules::set_rule(&svc.repo, &kind, plan_id, &rule).await.map_err(db)?;
     let after = freeze_rules::get_rule(&svc.repo, &kind, plan_id).await.map_err(db)?;

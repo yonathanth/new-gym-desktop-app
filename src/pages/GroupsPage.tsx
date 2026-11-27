@@ -10,6 +10,7 @@ import {
 import { useCalendar } from "../CalendarContext";
 import { formatDate } from "../utils/date";
 import GroupStartModal, { type GroupStartMode } from "../components/GroupStartModal";
+import AddToGroupModal from "../components/AddToGroupModal";
 import ManageMemberButton from "../components/ManageMemberButton";
 import { memberGroupGet } from "../api/tauri";
 import {
@@ -36,7 +37,8 @@ const STATUS_TONE: Record<string, Tone> = {
 /** Groups of members who registered on a group plan together. */
 export default function GroupsPage({ focusGroupId }: { focusGroupId?: number }) {
   const { can } = useAuth();
-  const canGroups = can("groups.manage");
+  const canCreate = can("groups.create");
+  const canAssign = can("groups.assign");
   const { mode } = useCalendar();
   // Open to every role while a manager has it switched on in Settings.
   const [assignEnabled, setAssignEnabled] = useState(false);
@@ -87,7 +89,7 @@ export default function GroupsPage({ focusGroupId }: { focusGroupId?: number }) 
         }
         right={
           <>
-            {canGroups && assignEnabled && (
+            {canAssign && assignEnabled && (
               <button
                 className="button ghost"
                 onClick={() => setStart({ mode: "assign" })}
@@ -97,7 +99,7 @@ export default function GroupsPage({ focusGroupId }: { focusGroupId?: number }) 
                 Group existing members
               </button>
             )}
-            {canGroups && (
+            {canCreate && (
               <button className="button" onClick={() => setStart({ mode: "create" })} style={{ fontSize: 13, padding: "8px 16px", fontWeight: 600 }}>
                 Register group
               </button>
@@ -215,7 +217,12 @@ function GroupCard({
   onError: (m: string) => void;
 }) {
   const { can } = useAuth();
-  const canGroups = can("groups.manage");
+  const canEdit = can("groups.edit");
+  const canRenew = can("groups.renew");
+  const canActivate = can("groups.activate");
+  const canRemove = can("groups.remove_member");
+  const canAdd = can("groups.add_member");
+  const [adding, setAdding] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const [showPast, setShowPast] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState<number | null>(null);
@@ -230,6 +237,9 @@ function GroupCard({
   const readyToRenew =
     !pending && group.members.length > 0 && group.members.every((m) => m.status === "pending" || m.status === "inactive");
   const short = group.group_size != null && group.members.length < group.group_size;
+  // Room for a correction: below the exact size, or below the 50 ceiling when open-ended.
+  const hasRoom =
+    group.group_size != null && group.members.length < (group.group_open_ended ? 50 : group.group_size);
 
   const openMember = (id: number) =>
     window.dispatchEvent(new CustomEvent("app:navigate", { detail: { route: "member_detail", id } }));
@@ -255,7 +265,7 @@ function GroupCard({
               <Badge tone="accent">
                 <span style={{ textTransform: "none" }}>
                   {group.service_name}
-                  {group.group_size != null ? ` · group of ${group.group_size}` : ""}
+                  {group.group_size != null ? ` · group of ${group.group_size}${group.group_open_ended ? " or more" : ""}` : ""}
                 </span>
               </Badge>
             )}
@@ -269,7 +279,7 @@ function GroupCard({
             {short && (
               <Badge tone="warn">
                 <span style={{ textTransform: "none" }}>
-                  {group.members.length} of {group.group_size}
+                  {group.members.length} of {group.group_size}{group.group_open_ended ? "+" : ""}
                 </span>
               </Badge>
             )}
@@ -280,24 +290,38 @@ function GroupCard({
           </div>
         </div>
         <div style={{ display: "flex", gap: 8 }}>
-          {canGroups && (
+          {canAdd && !pending && hasRoom && (
+            <button
+              className="button ghost"
+              onClick={() => setAdding(true)}
+              title="Correction: add someone to this group without charging"
+              style={{ fontSize: 12, padding: "6px 12px" }}
+            >
+              Add person
+            </button>
+          )}
+          {canEdit && (
             <button className="button ghost" onClick={onEdit} style={{ fontSize: 12, padding: "6px 12px" }}>
               Edit
             </button>
           )}
-          {!canGroups ? null : pending ? (
-            <button className="button" onClick={onActivate} style={{ fontSize: 12, padding: "6px 12px", fontWeight: 600 }}>
-              Activate group
-            </button>
+          {pending ? (
+            canActivate && (
+              <button className="button" onClick={onActivate} style={{ fontSize: 12, padding: "6px 12px", fontWeight: 600 }}>
+                Activate group
+              </button>
+            )
           ) : (
+            canRenew && (
             <button
               className={readyToRenew ? "button" : "button ghost"}
               onClick={onRenew}
-              title={readyToRenew ? undefined : "Members can renew together once they are all pending or inactive"}
+              title={readyToRenew ? undefined : "Active and frozen members renew ahead: their group period starts when their current one ends"}
               style={{ fontSize: 12, padding: "6px 12px", fontWeight: 600 }}
             >
               Renew group
             </button>
+            )
           )}
         </div>
       </div>
@@ -347,7 +371,7 @@ function GroupCard({
                   Keep
                 </button>
               </span>
-            ) : canGroups ? (
+            ) : canRemove ? (
               <button
                 className="button ghost"
                 onClick={() => setConfirmRemove(m.member_id)}
@@ -385,6 +409,17 @@ function GroupCard({
               </div>
             ))}
         </div>
+      )}
+
+      {adding && (
+        <AddToGroupModal
+          group={group}
+          onClose={() => setAdding(false)}
+          onDone={(g) => {
+            setAdding(false);
+            onChanged(g);
+          }}
+        />
       )}
     </div>
   );

@@ -1,3 +1,4 @@
+import ServicePicker from "./ServicePicker";
 import { useEffect, useRef, useState } from "react";
 import {
   potentialCustomerCreate,
@@ -133,14 +134,12 @@ export default function ProspectModal({
 
         <div>
           <label style={label}>Interested in</label>
-          <select className="select" value={serviceId} onChange={(e) => setServiceId(e.target.value ? Number(e.target.value) : "")}>
-            <option value="">Not decided yet</option>
-            {activeServices.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name} · {s.period} days · {Number(s.price).toLocaleString()} ETB
-              </option>
-            ))}
-          </select>
+          <ServicePicker
+            services={activeServices}
+            value={serviceId}
+            onChange={(id) => setServiceId(id ?? "")}
+            emptyLabel="Not decided yet"
+          />
           <div style={{ fontSize: 11.5, color: UI.faint, marginTop: 4 }}>Pre-selects the plan when they convert.</div>
         </div>
 

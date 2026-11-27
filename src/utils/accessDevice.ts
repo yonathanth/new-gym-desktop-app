@@ -30,6 +30,12 @@ export interface ActiveAccessDevice {
   terminalActive: boolean;
   /** True when the terminal has contacted this computer recently. */
   terminalConnected: boolean;
+  /**
+   * DS-F881 terminals: several doors, reached over their own API. The member screens
+   * use their own access manager for these; everything else treats them like any
+   * networked terminal.
+   */
+  isDsf881: boolean;
   loading: boolean;
 }
 
@@ -66,6 +72,7 @@ export function useActiveAccessDevice(): ActiveAccessDevice {
     terminalSelected: false,
     terminalActive: false,
     terminalConnected: false,
+    isDsf881: false,
     loading: true,
   });
 
@@ -76,7 +83,7 @@ export function useActiveAccessDevice(): ActiveAccessDevice {
       try {
         const cfg = await deviceConfigGet();
         if (cancelled) return;
-        const selected = cfg.kind === "senseface7a";
+        const selected = cfg.kind === "senseface7a" || cfg.kind === "dsf881";
         setState({
           kind: cfg.kind,
           terminalSelected: selected,
@@ -84,6 +91,7 @@ export function useActiveAccessDevice(): ActiveAccessDevice {
           // The backend owns the connected window, so the flag, the gate and the
           // watchdog all agree.
           terminalConnected: selected && cfg.enabled && cfg.connected,
+          isDsf881: cfg.kind === "dsf881",
           loading: false,
         });
       } catch {
@@ -95,6 +103,7 @@ export function useActiveAccessDevice(): ActiveAccessDevice {
             terminalSelected: false,
             terminalActive: false,
             terminalConnected: false,
+            isDsf881: false,
             loading: false,
           });
         }

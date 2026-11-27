@@ -130,12 +130,15 @@ pub struct SmsMessageRecord {
     pub delivered_at: Option<String>,
     pub error_message: Option<String>,
     pub created_at: String,
+    /// The prospect it went to (0088); None for members and typed-in numbers.
+    pub potential_customer_id: Option<i64>,
 }
 
 pub async fn insert_sms_message(
     pool: &SqlitePool,
     message_id: Option<&str>,
     member_id: Option<i64>,
+    potential_customer_id: Option<i64>,
     phone_number: &str,
     message: &str,
     status: &str,
@@ -145,10 +148,11 @@ pub async fn insert_sms_message(
 ) -> Result<i64, sqlx::Error> {
     let sent_at_str = sent_at.map(|t| t.to_rfc3339());
     let result = sqlx::query(
-        "INSERT INTO sms_message (message_id, member_id, phone_number, message, status, campaign_id, sent_at, error_message) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO sms_message (message_id, member_id, potential_customer_id, phone_number, message, status, campaign_id, sent_at, error_message) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(message_id)
     .bind(member_id)
+    .bind(potential_customer_id)
     .bind(phone_number)
     .bind(message)
     .bind(status)
@@ -171,14 +175,14 @@ pub async fn list_sms_messages(
 
     let query = if let Some(cutoff) = created_after {
         sqlx::query_as::<_, SmsMessageRecord>(
-            "SELECT id, message_id, member_id, phone_number, message, status, campaign_id, sent_at, delivered_at, error_message, created_at FROM sms_message WHERE created_at >= ? ORDER BY created_at DESC LIMIT ? OFFSET ?",
+            "SELECT id, message_id, member_id, phone_number, message, status, campaign_id, sent_at, delivered_at, error_message, created_at, potential_customer_id FROM sms_message WHERE created_at >= ? ORDER BY created_at DESC LIMIT ? OFFSET ?",
         )
         .bind(cutoff.to_rfc3339())
         .bind(limit)
         .bind(offset)
     } else {
         sqlx::query_as::<_, SmsMessageRecord>(
-            "SELECT id, message_id, member_id, phone_number, message, status, campaign_id, sent_at, delivered_at, error_message, created_at FROM sms_message ORDER BY created_at DESC LIMIT ? OFFSET ?",
+            "SELECT id, message_id, member_id, phone_number, message, status, campaign_id, sent_at, delivered_at, error_message, created_at, potential_customer_id FROM sms_message ORDER BY created_at DESC LIMIT ? OFFSET ?",
         )
         .bind(limit)
         .bind(offset)
@@ -193,7 +197,7 @@ pub async fn get_sms_message_by_id(
     id: i64,
 ) -> Result<Option<SmsMessageRecord>, sqlx::Error> {
     let row = sqlx::query_as::<_, SmsMessageRecord>(
-        "SELECT id, message_id, member_id, phone_number, message, status, campaign_id, sent_at, delivered_at, error_message, created_at FROM sms_message WHERE id = ?",
+        "SELECT id, message_id, member_id, phone_number, message, status, campaign_id, sent_at, delivered_at, error_message, created_at, potential_customer_id FROM sms_message WHERE id = ?",
     )
     .bind(id)
     .fetch_optional(pool)

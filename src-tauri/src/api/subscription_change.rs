@@ -158,7 +158,7 @@ pub async fn api_member_change_plan(
     member_id: i64,
     input: crate::service::plan_change::ChangePlanInput,
 ) -> Result<crate::repository::plan_change::PlanChangeRecord, ApiError> {
-    crate::api::error::require_perm(&svc, "members.override")?;
+    crate::api::error::require_perm(&svc, "members.plan.change")?;
     crate::api::service::require_sponsored_assign(&svc, crate::service::sponsored::Kind::Plan, input.new_service_id).await?;
     let by = signed_in_name(&svc);
     let r = crate::service::plan_change::change_plan(&svc.repo, member_id, input, by.as_deref())

@@ -3,6 +3,7 @@ use tauri::State;
 use crate::service::ServiceContext;
 use crate::service::audit;
 use crate::service::sms_outreach;
+use crate::service::sms_prospects;
 use crate::service::sms::{
     refresh_delivery_statuses, sms_config_get, sms_config_update, sms_history, sms_renewal_candidates, sms_send_batch,
     sms_send_bulk, sms_send_renewal_to_members, sms_send_single, sms_send_registration_welcome,
@@ -341,4 +342,88 @@ pub async fn api_sms_outreach_send(
     )
     .await;
     Ok((sent, failed))
+}
+
+// ---------------------------------------------------------------------------
+// SMS to prospects (sms_prospects)
+
+#[tauri::command]
+pub async fn api_sms_prospect_config_get(
+    svc: State<'_, ServiceContext>,
+) -> Result<sms_prospects::ProspectSmsConfig, ApiError> {
+    sms_prospects::get_config(&svc.repo.pool).await.map_err(ApiError::from)
+}
+
+#[tauri::command]
+pub async fn api_sms_prospect_config_update(
+    svc: State<'_, ServiceContext>,
+    input: sms_prospects::ProspectSmsConfig,
+) -> Result<(), ApiError> {
+    crate::api::error::require_perm(&svc, "settings.manage")?;
+    let summary = format!(
+        "SMS to prospects: welcome {}; follow-ups {} (days {:?})",
+        if input.welcome_enabled { "on" } else { "off" },
+        if input.followup_enabled { "on" } else { "off" },
+        input.followup_days,
+    );
+    sms_prospects::update_config(&svc.repo.pool, input).await.map_err(ApiError::from)?;
+    audit::record(
+        &svc,
+        audit::Entry {
+            area: audit::AREA_SMS,
+            action: "update",
+            entity_type: Some("system_settings"),
+            entity_id: None,
+            summary,
+            detail: None,
+        },
+    )
+    .await;
+    Ok(())
+}
+
+/// Prospects who could be texted by hand (joined prospects are never listed).
+#[tauri::command]
+pub async fn api_sms_prospect_candidates(
+    svc: State<'_, ServiceContext>,
+    audience: Option<sms_prospects::ProspectAudience>,
+) -> Result<Vec<sms_prospects::ProspectCandidate>, ApiError> {
+    crate::api::error::require_perm(&svc, "sms.bulk")?;
+    sms_prospects::candidates(&svc.repo.pool, &audience.unwrap_or_default())
+        .await
+        .map_err(ApiError::from)
+}
+
+/// Sends a message by hand to the chosen prospects, with {name}, {days}, {service} and
+/// {gym} filled in for each. One prospect needs the single-SMS permission; more need
+/// the bulk one.
+#[tauri::command]
+pub async fn api_sms_prospect_send(
+    svc: State<'_, ServiceContext>,
+    prospect_ids: Vec<i64>,
+    template: String,
+) -> Result<BatchResult, ApiError> {
+    let mut ids = prospect_ids;
+    ids.sort_unstable();
+    ids.dedup();
+    if ids.is_empty() {
+        return Err(ApiError::Validation("Choose at least one prospect".into()));
+    }
+    crate::api::error::require_perm(&svc, if ids.len() == 1 { "sms.send" } else { "sms.bulk" })?;
+    let result = sms_prospects::send_manual(&svc.repo, &ids, &template)
+        .await
+        .map_err(ApiError::from)?;
+    audit::record(
+        &svc,
+        audit::Entry {
+            area: audit::AREA_SMS,
+            action: "send",
+            entity_type: if ids.len() == 1 { Some("potential_customer") } else { None },
+            entity_id: if ids.len() == 1 { Some(ids[0]) } else { None },
+            summary: format!("Sent SMS to {} prospect(s) ({} failed)", result.sent, result.failed),
+            detail: None,
+        },
+    )
+    .await;
+    Ok(result)
 }

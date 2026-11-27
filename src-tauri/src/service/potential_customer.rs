@@ -46,6 +46,9 @@ pub struct PotentialCustomerDto {
     pub objective: Option<String>,
     /// "local" when added at the desk, "cloud" when it came from the website.
     pub source: String,
+    /// SMS sent to them that did not fail, and when the last went out (ISO, UTC).
+    pub sms_count: i64,
+    pub last_sms_at: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -261,7 +264,19 @@ pub async fn list_potential_customers(
             remark: row.remark.clone(),
             objective: row.objective.clone(),
             source: source_of(row.cloud_id),
+            sms_count: 0,
+            last_sms_at: None,
         });
+    }
+
+    // How often each was texted, so staff do not text someone twice by accident.
+    let ids: Vec<i64> = items.iter().map(|p| p.id).collect();
+    let stats = crate::service::sms_prospects::contact_stats(&repo_ctx.pool, &ids).await?;
+    for p in items.iter_mut() {
+        if let Some((count, last)) = stats.get(&p.id) {
+            p.sms_count = *count;
+            p.last_sms_at = last.clone();
+        }
     }
 
     Ok(items)
@@ -721,6 +736,10 @@ async fn get_one(repo_ctx: &RepositoryContext, id: i64) -> Result<PotentialCusto
     let row = repo::potential_customer::find_by_id(&repo_ctx.pool, id)
         .await?
         .ok_or(PotentialCustomerError::NotFound)?;
+    let (sms_count, last_sms_at) = crate::service::sms_prospects::contact_stats(&repo_ctx.pool, &[id])
+        .await?
+        .remove(&id)
+        .unwrap_or((0, None));
     Ok(PotentialCustomerDto {
         id: row.id,
         cloud_id: row.cloud_id,
@@ -739,6 +758,8 @@ async fn get_one(repo_ctx: &RepositoryContext, id: i64) -> Result<PotentialCusto
         remark: row.remark,
         objective: row.objective,
         source: source_of(row.cloud_id),
+        sms_count,
+        last_sms_at,
     })
 }
 

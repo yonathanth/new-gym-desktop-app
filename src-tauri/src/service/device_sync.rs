@@ -160,6 +160,11 @@ pub async fn queue_subject_sync(
     subject_type: &str,
     subject_id: i64,
 ) -> Result<bool, DeviceSyncError> {
+    // DS-F881 gyms keep several terminals in step instead of one; same call sites.
+    if crate::service::dsf881_sync::is_selected(repo_ctx).await? {
+        return crate::service::dsf881_sync::queue_subject_sync(repo_ctx, subject_type, subject_id)
+            .await;
+    }
     let Some(terminal) = maybe_terminal(repo_ctx).await? else {
         return Ok(false);
     };
@@ -282,6 +287,10 @@ pub async fn queue_subject_removal(
     subject_type: &str,
     subject_id: i64,
 ) -> Result<bool, DeviceSyncError> {
+    if crate::service::dsf881_sync::is_selected(repo_ctx).await? {
+        return crate::service::dsf881_sync::queue_subject_removal(repo_ctx, subject_type, subject_id)
+            .await;
+    }
     let Some(terminal) = maybe_terminal(repo_ctx).await? else {
         return Ok(false);
     };
@@ -672,6 +681,13 @@ pub async fn request_unlock(
     repo_ctx: &RepositoryContext,
     actor_user_id: Option<i64>,
 ) -> Result<(), DeviceSyncError> {
+    // A DS-F881 is opened directly over its API, at the default terminal unless the
+    // caller picks one (see `api_device_unlock_door`).
+    if crate::service::dsf881_sync::is_selected(repo_ctx).await? {
+        return crate::service::dsf881_sync::unlock(repo_ctx, None, actor_user_id)
+            .await
+            .map(|_| ());
+    }
     // Deliberately ignores the sync pause. Pausing stops roster changes being sent
     // while a device is being serviced; it is not a reason to take away the operator's
     // ability to let someone in. Using the ordinary lookup here would also report

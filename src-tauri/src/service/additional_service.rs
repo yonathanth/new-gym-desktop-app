@@ -278,10 +278,15 @@ pub struct CorrectMemberSubscriptionInput {
 
 /// Who is making a sale or change, as far as overrides are concerned.
 pub struct Authority<'a> {
-    /// An admin or supervisor: may set a price or dates other than the variant's.
+    /// May set a price or end date other than the variant's.
     pub can_override: bool,
+    /// May start a renewal on a date other than the default one.
+    pub can_change_start: bool,
     pub by: Option<&'a str>,
 }
+
+/// The override item that is the start date; it has its own permission.
+const START_DATE: &str = "start date";
 
 /// The reason for an override, refusing one from someone who may not make it.
 fn override_reason<'r>(
@@ -292,10 +297,15 @@ fn override_reason<'r>(
     if what.is_empty() {
         return Ok(None);
     }
-    if !who.can_override {
+    let refused: Vec<&str> = what
+        .iter()
+        .map(String::as_str)
+        .filter(|w| if *w == START_DATE { !who.can_change_start } else { !who.can_override })
+        .collect();
+    if !refused.is_empty() {
         return Err(AdditionalServiceError::Forbidden(format!(
-            "Only an admin or supervisor can change an add-on's {}. Use the variant's price and dates.",
-            what.join(" and ")
+            "Your account can't change an add-on's {}. Use the variant's price and dates.",
+            refused.join(" and ")
         )));
     }
     match reason.map(str::trim).filter(|r| !r.is_empty()) {
@@ -989,7 +999,7 @@ pub async fn renew_member_subscription(
         overridden.push("price".to_string());
     }
     if renew_from.date_naive() != default_from.date_naive() {
-        overridden.push("start date".to_string());
+        overridden.push(START_DATE.to_string());
     }
     if variant.is_none() || (input.variant_id.is_none() && input.new_end_date.is_some()) {
         overridden.push("end date".to_string());

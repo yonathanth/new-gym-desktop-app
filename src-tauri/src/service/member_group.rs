@@ -1,5 +1,5 @@
-//! Group plans: a fixed number of people start together on one payment, then each is
-//! managed as an ordinary member.
+//! Group plans: a set number of people (exactly N, or N or more) start together on one
+//! payment, then each is managed as an ordinary member.
 //!
 //! Ways to start a group period:
 //! - `create_group`: a new group, from new people and/or pending or inactive members,
@@ -47,6 +47,8 @@ pub struct MemberGroupDto {
     pub service_name: Option<String>,
     pub group_size: Option<i64>,
     pub group_pricing: Option<String>,
+    /// `group_size` is a minimum ("N or more") rather than an exact count.
+    pub group_open_ended: bool,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     /// Set while a pending group has already paid for the period it will start.
@@ -138,7 +140,14 @@ struct Booked {
     rows: usize,
     discount_code: Option<String>,
     discount_amount: f64,
+    /// (member, transaction) for each per-person share booked.
+    shares: Vec<(i64, i64)>,
 }
+
+/// The period a renewal paid ahead is expected to cover: from the end of the
+/// current one. Only a guess for a frozen member, whose end moves when the freeze
+/// ends; the renewal queue rewrites the payment's period when it actually starts.
+type AheadPeriods = std::collections::HashMap<i64, (DateTime<Utc>, DateTime<Utc>)>;
 
 #[derive(Debug, Deserialize)]
 pub struct RenewGroupInput {
@@ -148,6 +157,12 @@ pub struct RenewGroupInput {
     pub subscription_start_date: DateTime<Utc>,
     #[serde(flatten)]
     pub payment: GroupPaymentInput,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AddMemberInput {
+    pub member_id: i64,
+    pub subscription_start_date: DateTime<Utc>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -238,6 +253,7 @@ async fn assemble(
                 service_name: g.service_name,
                 group_size: g.group_size,
                 group_pricing: g.group_pricing,
+                group_open_ended: g.group_open_ended,
                 created_at: g.created_at,
                 updated_at: g.updated_at,
                 paid_pending_at: g.paid_pending_at,
@@ -329,7 +345,16 @@ async fn group_plan(
     let Some(size) = service.group_size else {
         return Err(GroupError::Validation(format!("'{}' is not a group plan", service.name)));
     };
-    if people as i64 != size {
+    if service.group_open_ended {
+        // "N or more": priced per person, so any number from the minimum up is
+        // charged correctly. The same ceiling as a fixed group's size.
+        if (people as i64) < size || people > 50 {
+            return Err(GroupError::Validation(format!(
+                "'{}' is for {} or more people (up to 50); {} selected",
+                service.name, size, people
+            )));
+        }
+    } else if people as i64 != size {
         return Err(GroupError::Validation(format!(
             "'{}' is for exactly {} people; {} selected",
             service.name, size, people
@@ -378,6 +403,7 @@ async fn book_payment(
     category: &str,
     payment: &GroupPaymentInput,
     fees: Vec<CreateTransactionInput>,
+    ahead: &AheadPeriods,
 ) -> Result<Booked, String> {
     let category_id = financial_repo::get_income_category_by_name(&repo_ctx.pool, category)
         .await
@@ -440,6 +466,14 @@ async fn book_payment(
                 row.original_amount = Some(service.price);
                 row.discount_amount = Some(off);
             }
+            if let Some(&(s, e)) = ahead.get(member_id) {
+                row.subscription_period_start = Some(s);
+                row.subscription_period_end = Some(e);
+                row.description = format!(
+                    "{} paid ahead for {} (group: {})",
+                    category, label, group_name
+                );
+            }
             rows.push(row);
         }
     } else {
@@ -480,7 +514,12 @@ async fn book_payment(
             log::warn!("group {}: could not link payment {}: {}", group_id, t.id, e);
         }
         if let Some(mid) = t.member_id {
-            crate::repository::plan_history::attach_payment(&repo_ctx.pool, mid, t.id).await;
+            booked.shares.push((mid, t.id));
+            // A share paid ahead belongs to the period still to come; the renewal
+            // queue attaches it when that period starts.
+            if !ahead.contains_key(&mid) {
+                crate::repository::plan_history::attach_payment(&repo_ctx.pool, mid, t.id).await;
+            }
         }
     }
     Ok(booked)
@@ -824,6 +863,7 @@ pub async fn create_group(
             end,
             allowed_statuses: STARTABLE,
             status: if input.activate_now { "active" } else { "pending" },
+            keep_ids: &[],
         },
     )
     .await;
@@ -862,6 +902,7 @@ pub async fn create_group(
             "Subscription",
             &input.payment,
             fee_rows,
+            &AheadPeriods::new(),
         )
         .await
         {
@@ -930,6 +971,7 @@ pub async fn activate_group(
             end,
             allowed_statuses: &["pending"],
             status: "active",
+            keep_ids: &[],
         },
     )
     .await?;
@@ -946,6 +988,7 @@ pub async fn activate_group(
             "Subscription",
             &input.payment,
             Vec::new(),
+            &AheadPeriods::new(),
         )
         .await
         {
@@ -975,59 +1018,147 @@ pub async fn activate_group(
     Ok(StartReport { group: g, detail })
 }
 
+/// The next period of a group, paid for together. People can be at different points:
+/// pending or expired members start on the chosen date; active or frozen members keep
+/// their current period and the group's renewal waits in the renewal queue, starting
+/// when that period ends (as a renewal paid ahead does). Everyone stays in the group.
 pub async fn renew_group(
     repo_ctx: &RepositoryContext,
     group_id: i64,
     input: RenewGroupInput,
+    queued_by: Option<&str>,
 ) -> Result<StartReport, GroupError> {
     let group = repo::get_group(&repo_ctx.pool, group_id).await?;
     distinct(&input.member_ids)?;
     let (service, _) = group_plan(repo_ctx, input.service_id, input.member_ids.len()).await?;
     let start = input.subscription_start_date;
     let end = start + chrono::Duration::days(service.period);
+
+    // Who starts now and who renews ahead, refusing anyone who can do neither.
+    let mut now_ids = Vec::new();
+    let mut ahead = AheadPeriods::new();
+    let mut ahead_names = Vec::new();
+    for &id in &input.member_ids {
+        let row: Option<(String, String, DateTime<Utc>)> = sqlx::query_as(
+            "SELECT full_name, status, subscription_end_date FROM member WHERE id = ?",
+        )
+        .bind(id)
+        .fetch_optional(&repo_ctx.pool)
+        .await?;
+        let Some((name, status, current_end)) = row else {
+            return Err(GroupError::Validation(format!("Member #{} was not found", id)));
+        };
+        match status.as_str() {
+            "pending" | "inactive" => now_ids.push(id),
+            "active" | "frozen" => {
+                if let Some(q) = crate::repository::subscription_change::queued_plan(&repo_ctx.pool, id).await? {
+                    return Err(GroupError::Validation(format!(
+                        "{} (#{}) already has a renewal paid ahead ({}). Cancel it first, or leave them out.",
+                        name, id, q.service_name
+                    )));
+                }
+                ahead.insert(id, (current_end, current_end + chrono::Duration::days(service.period)));
+                ahead_names.push(format!("{} (#{}) from {}", name, id, current_end.format("%Y-%m-%d")));
+            }
+            other => {
+                return Err(GroupError::Validation(format!(
+                    "{} (#{}) is {}; only pending, inactive, active or frozen members can renew",
+                    name, id, other
+                )))
+            }
+        }
+    }
+    let ahead_ids: Vec<i64> = input.member_ids.iter().copied().filter(|id| ahead.contains_key(id)).collect();
     let leaving = leaving(repo_ctx, group_id, &input.member_ids).await;
     ensure_payment_method(repo_ctx, input.payment.payment_method_id).await?;
 
-    let undo = GroupUndo::capture(&repo_ctx.pool, Some(group_id), &input.member_ids, &[]).await?;
-    repo::start_period(
+    // Queued first, as for a single renewal ahead: a second desk renewing the same
+    // person at the same moment is refused by the queue's key before money is taken.
+    let mut queued: Vec<i64> = Vec::new();
+    let unqueue = |ids: Vec<i64>| async move {
+        for id in ids {
+            let _ = crate::repository::subscription_change::delete_queued_plan(&repo_ctx.pool, id).await;
+        }
+    };
+    for &id in &ahead_ids {
+        if crate::repository::subscription_change::insert_queued_plan(&repo_ctx.pool, id, service.id, queued_by)
+            .await
+            .is_err()
+        {
+            unqueue(queued).await;
+            return Err(GroupError::Validation(format!(
+                "Member #{} already has a renewal paid ahead. Nothing was changed.",
+                id
+            )));
+        }
+        queued.push(id);
+    }
+
+    let undo = GroupUndo::capture(&repo_ctx.pool, Some(group_id), &now_ids, &[]).await?;
+    if let Err(e) = repo::start_period(
         &repo_ctx.pool,
         repo::StartPeriod {
             group_id: Some(group_id),
             name: &group.name,
             notes: None,
             service_id: service.id,
-            member_ids: &input.member_ids,
+            member_ids: &now_ids,
             start,
             end,
             allowed_statuses: STARTABLE,
             status: "active",
+            keep_ids: &ahead_ids,
         },
     )
-    .await?;
+    .await
+    {
+        unqueue(queued).await;
+        return Err(e.into());
+    }
 
+    // A one-payment ("total") group books a single row; with nobody starting now it
+    // covers the earliest period still to come.
+    let (pay_start, pay_end) = if now_ids.is_empty() {
+        ahead.values().copied().min_by_key(|(s, _)| *s).unwrap_or((start, end))
+    } else {
+        (start, end)
+    };
     let booked = match book_payment(
         repo_ctx,
         group_id,
         &group.name,
         &service,
         &input.member_ids,
-        start,
-        end,
+        pay_start,
+        pay_end,
         "Renewal",
         &input.payment,
         Vec::new(),
+        &ahead,
     )
     .await
     {
         Ok(b) => b,
         Err(msg) => {
             undo.apply(repo_ctx, group_id).await;
+            unqueue(queued).await;
             return Err(GroupError::Validation(msg));
         }
     };
+    // Each share paid ahead is what a cancelled renewal would refund.
+    for &(mid, tx) in &booked.shares {
+        if ahead.contains_key(&mid) {
+            let _ = crate::repository::subscription_change::link_queued_payments(&repo_ctx.pool, mid, Some(tx), None).await;
+        }
+    }
     // Whatever a pending registration had paid is spent on this period.
     let _ = repo::set_paid_pending(&repo_ctx.pool, group_id, false).await;
-    after_start(repo_ctx, &input.member_ids).await;
+    after_start(repo_ctx, &now_ids).await;
+    for &id in &ahead_ids {
+        // The door keeps them in past the current end now the next period is paid.
+        let _ = crate::service::sync::mark_for_sync(&repo_ctx.pool, "member", id).await;
+        crate::service::device_sync::queue_subject_sync_quiet(repo_ctx, "member", id).await;
+    }
     let g = get_group(repo_ctx, group_id).await?;
     let detail = report_detail(
         &g,
@@ -1037,9 +1168,36 @@ pub async fn renew_group(
         end,
         Some(&booked),
         input.payment.payment_method_id,
-        serde_json::json!({ "left_group": leaving }),
+        serde_json::json!({ "left_group": leaving, "renewed_ahead": ahead_names }),
     );
     Ok(StartReport { group: g, detail })
+}
+
+/// Adds someone to a group to correct a mistake at the desk: they move onto the
+/// group's plan from `subscription_start_date`, nothing is charged, and nobody else
+/// in the group changes. Only while the group has room.
+pub async fn add_member(
+    repo_ctx: &RepositoryContext,
+    group_id: i64,
+    input: AddMemberInput,
+) -> Result<MemberGroupDto, GroupError> {
+    let group = repo::get_group(&repo_ctx.pool, group_id).await?;
+    let Some(service_id) = group.service_id else {
+        return Err(GroupError::Validation("This group has no plan to put them on".into()));
+    };
+    let service = service_repo::get_service_by_id(&repo_ctx.pool, service_id)
+        .await
+        .map_err(|_| GroupError::Validation("The group's plan was not found".into()))?;
+    let Some(size) = service.group_size else {
+        return Err(GroupError::Validation(format!("'{}' is not a group plan", service.name)));
+    };
+    // The same ceiling `group_plan` puts on an open-ended group.
+    let capacity = if service.group_open_ended { 50 } else { size };
+    let start = input.subscription_start_date;
+    let end = start + chrono::Duration::days(service.period);
+    repo::add_member(&repo_ctx.pool, group_id, input.member_id, service.id, capacity, start, end).await?;
+    after_start(repo_ctx, &[input.member_id]).await;
+    get_group(repo_ctx, group_id).await
 }
 
 /// Groups people who already registered, typically before group plans existed. No
@@ -1074,6 +1232,7 @@ pub async fn assign_existing(
             end,
             allowed_statuses: ASSIGNABLE,
             status: "active",
+            keep_ids: &[],
         },
     )
     .await?;

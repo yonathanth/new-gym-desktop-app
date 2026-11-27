@@ -13,6 +13,8 @@ import {
   type DeviceUnmatchedSubject,
 } from "../api/tauri";
 import RelinkResultPanel from "../components/RelinkResultPanel";
+import Dsf881AuditPage from "./Dsf881AuditPage";
+import { useActiveAccessDevice } from "../utils/accessDevice";
 
 const CARD: React.CSSProperties = {
   background: "var(--c-141417)",
@@ -321,7 +323,7 @@ function DifferenceRow({ diff, filter }: { diff: DeviceAuditDifference; filter: 
  * has that the app does not. Everything is compared against the terminal's own
  * answer to "what do you hold", never against what the app believes it sent.
  */
-export default function DeviceReconcilePage({ onBack }: { onBack: () => void }) {
+function SenseFaceReconcilePage({ onBack }: { onBack: () => void }) {
   const [data, setData] = useState<DeviceReconcileLists | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -779,4 +781,11 @@ export default function DeviceReconcilePage({ onBack }: { onBack: () => void }) 
       )}
     </div>
   );
+}
+
+/** The terminal audit for whichever networked terminal the gym runs. */
+export default function DeviceReconcilePage({ onBack }: { onBack: () => void }) {
+  const { isDsf881, loading } = useActiveAccessDevice();
+  if (loading) return null;
+  return isDsf881 ? <Dsf881AuditPage onBack={onBack} /> : <SenseFaceReconcilePage onBack={onBack} />;
 }

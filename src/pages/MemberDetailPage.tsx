@@ -24,6 +24,7 @@ import { useAuth } from "../AuthContext";
 import MemberFreezeModal from "../components/MemberFreezeModal";
 import MemberUnfreezeModal from "../components/MemberUnfreezeModal";
 import AccessMethodsManager from "../components/AccessMethodsManager";
+import PersonPhoto from "../components/PersonPhoto";
 import DeviceRecordPanel from "../components/DeviceRecordPanel";
 import MemberRelationsPanel from "../components/MemberRelationsPanel";
 import MemberGroupPanel from "../components/MemberGroupPanel";
@@ -55,7 +56,7 @@ export default function MemberDetailPage({
   const [cancelModalSub, setCancelModalSub] = useState<MemberAdditionalSubscriptionDto | null>(null);
   const [correctModalSub, setCorrectModalSub] = useState<MemberAdditionalSubscriptionDto | null>(null);
   const { can } = useAuth();
-  const canManageStaff = can("members.override");
+  const canChangeStart = can("members.start_date.change");
   const [freezeMemberOpen, setFreezeMemberOpen] = useState(false);
   // An add-on unfreeze that would end its freeze before the minimum, awaiting a
   // second click. The rule is advisory, so it only asks.
@@ -198,23 +199,8 @@ export default function MemberDetailPage({
         }}
       >
         <div style={{ display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap" }}>
-          {/* Avatar Monogram */}
-          <div
-            style={{
-              width: 48,
-              height: 48,
-              borderRadius: 8,
-              background: "var(--c-18181b)",
-              border: "1px solid var(--c-27272e)",
-              display: "grid",
-              placeItems: "center",
-              fontSize: 17,
-              fontWeight: 700,
-              color: "var(--c-ffffff)",
-            }}
-          >
-            {initials}
-          </div>
+          {/* Terminal photo on DS-F881 gyms, monogram otherwise */}
+          <PersonPhoto subjectType="member" subjectId={member?.id} fallback={initials} size={48} />
 
           <div>
             <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
@@ -805,7 +791,7 @@ export default function MemberDetailPage({
                           Renew / Extend
                         </button>
 
-                        {canManageStaff && sub.status !== "canceled" && (
+                        {canChangeStart && sub.status !== "canceled" && (
                           <button
                             type="button"
                             className="button ghost"

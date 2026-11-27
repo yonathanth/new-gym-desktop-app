@@ -30,9 +30,10 @@ pub async fn api_service_create(
         created.id,
         match created.group_size {
             Some(n) => format!(
-                "Added group plan '{}' for {} people at {} ({})",
+                "Added group plan '{}' for {}{} people at {} ({})",
                 created.name,
                 n,
+                if created.group_open_ended { " or more" } else { "" },
                 created.price,
                 if created.group_pricing.as_deref() == Some("per_person") { "per person" } else { "for the group" }
             ),
@@ -77,20 +78,27 @@ pub async fn api_service_update(
     };
     // Group settings decide how many people a plan takes and how it is charged, so a
     // change to them is spelled out like a price change.
-    let describe = |size: Option<i64>, pricing: Option<&str>| match size {
+    let describe = |size: Option<i64>, pricing: Option<&str>, open: bool| match size {
         Some(n) => format!(
-            "group of {} ({})",
+            "group of {}{} ({})",
             n,
+            if open { " or more" } else { "" },
             if pricing == Some("per_person") { "per person" } else { "for the group" }
         ),
         None => "individual".to_string(),
     };
     let group_note = match before.as_ref() {
-        Some(b) if b.group_size != updated.group_size || b.group_pricing != updated.group_pricing => format!(
-            ", {} to {}",
-            describe(b.group_size, b.group_pricing.as_deref()),
-            describe(updated.group_size, updated.group_pricing.as_deref())
-        ),
+        Some(b)
+            if b.group_size != updated.group_size
+                || b.group_pricing != updated.group_pricing
+                || b.group_open_ended != updated.group_open_ended =>
+        {
+            format!(
+                ", {} to {}",
+                describe(b.group_size, b.group_pricing.as_deref(), b.group_open_ended),
+                describe(updated.group_size, updated.group_pricing.as_deref(), updated.group_open_ended)
+            )
+        }
         _ => String::new(),
     };
     audit::log(

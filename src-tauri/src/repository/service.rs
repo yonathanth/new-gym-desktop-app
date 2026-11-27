@@ -14,7 +14,8 @@ pub struct ServiceRecord {
     pub max_usage_count: Option<i64>,
     pub usage_type: String,
     pub status: String,
-    /// Set on a group plan: exactly how many people take it together.
+    /// Set on a group plan: how many people take it together, exactly or (when
+    /// `group_open_ended`) at least.
     #[serde(default)]
     #[sqlx(default)]
     pub group_size: Option<i64>,
@@ -22,6 +23,11 @@ pub struct ServiceRecord {
     #[serde(default)]
     #[sqlx(default)]
     pub group_pricing: Option<String>,
+    /// On a group plan: `group_size` is the minimum ("N or more") and the price is
+    /// always per person.
+    #[serde(default)]
+    #[sqlx(default)]
+    pub group_open_ended: bool,
 }
 
 #[derive(Debug, Clone, Serialize, FromRow)]
@@ -43,11 +49,12 @@ pub async fn insert_service(
     status: &str,
     group_size: Option<i64>,
     group_pricing: Option<&str>,
+    group_open_ended: bool,
 ) -> Result<ServiceRecord, sqlx::Error> {
     let mut tx = pool.begin().await?;
     sqlx::query(
-        "INSERT INTO service (name, period, price, category, color, description, max_usage_count, usage_type, status, group_size, group_pricing)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO service (name, period, price, category, color, description, max_usage_count, usage_type, status, group_size, group_pricing, group_open_ended)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(name)
     .bind(period)
@@ -60,6 +67,7 @@ pub async fn insert_service(
     .bind(status)
     .bind(group_size)
     .bind(group_pricing)
+    .bind(group_open_ended)
     .execute(&mut *tx)
     .await?;
 
@@ -69,7 +77,7 @@ pub async fn insert_service(
 
     let rec = sqlx::query_as::<_, ServiceRecord>(
         "SELECT id, name, period, price, category, color, description, max_usage_count, usage_type, status,
-                group_size, group_pricing
+                group_size, group_pricing, group_open_ended
          FROM service WHERE id = ?",
     )
     .bind(id.0)
@@ -83,7 +91,7 @@ pub async fn insert_service(
 pub async fn get_service_by_id(pool: &SqlitePool, id: i64) -> Result<ServiceRecord, sqlx::Error> {
     sqlx::query_as::<_, ServiceRecord>(
         "SELECT id, name, period, price, category, color, description, max_usage_count, usage_type, status,
-                group_size, group_pricing
+                group_size, group_pricing, group_open_ended
          FROM service WHERE id = ?",
     )
     .bind(id)
@@ -100,7 +108,7 @@ pub async fn list_services(
     let offset = offset.unwrap_or(0);
     sqlx::query_as::<_, ServiceRecord>(
         "SELECT id, name, period, price, category, color, description, max_usage_count, usage_type, status,
-                group_size, group_pricing
+                group_size, group_pricing, group_open_ended
          FROM service
          ORDER BY created_at DESC
          LIMIT ? OFFSET ?",
@@ -142,9 +150,10 @@ pub async fn update_service(
     status: &str,
     group_size: Option<i64>,
     group_pricing: Option<&str>,
+    group_open_ended: bool,
 ) -> Result<ServiceRecord, sqlx::Error> {
     let result = sqlx::query(
-        "UPDATE service SET name = ?, period = ?, price = ?, category = ?, color = ?, description = ?, max_usage_count = ?, usage_type = ?, status = ?, group_size = ?, group_pricing = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+        "UPDATE service SET name = ?, period = ?, price = ?, category = ?, color = ?, description = ?, max_usage_count = ?, usage_type = ?, status = ?, group_size = ?, group_pricing = ?, group_open_ended = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
     )
     .bind(name)
     .bind(period)
@@ -157,6 +166,7 @@ pub async fn update_service(
     .bind(status)
     .bind(group_size)
     .bind(group_pricing)
+    .bind(group_open_ended)
     .bind(id)
     .execute(pool)
     .await?;

@@ -134,7 +134,11 @@ pub async fn api_member_subscription_create(
     crate::api::error::require_perm(&svc, "members.renew")?;
     crate::api::service::require_sponsored_assign(&svc, crate::service::sponsored::Kind::Addon, input.additional_service_id).await?;
     let by = crate::api::subscription_change::signed_in_name(&svc);
-    let who = Authority { can_override: svc.has_perm("members.override"), by: by.as_deref() };
+    let who = Authority {
+        can_override: svc.has_perm("members.override"),
+        can_change_start: svc.has_perm("members.start_date.change"),
+        by: by.as_deref(),
+    };
     let created = create_member_subscription(&svc.repo, input, who)
         .await
         .map_err(ApiError::from)?;
@@ -170,7 +174,11 @@ pub async fn api_member_subscription_renew(
         crate::api::service::require_sponsored_assign(&svc, crate::service::sponsored::Kind::Addon, addon).await?;
     }
     let by = crate::api::subscription_change::signed_in_name(&svc);
-    let who = Authority { can_override: svc.has_perm("members.override"), by: by.as_deref() };
+    let who = Authority {
+        can_override: svc.has_perm("members.override"),
+        can_change_start: svc.has_perm("members.start_date.change"),
+        by: by.as_deref(),
+    };
     let renewed = renew_member_subscription(&svc.repo, id, input, who)
         .await
         .map_err(ApiError::from)?;
@@ -199,7 +207,7 @@ pub async fn api_member_subscription_correct(
     id: i64,
     input: CorrectMemberSubscriptionInput,
 ) -> Result<MemberAdditionalSubscriptionDto, ApiError> {
-    crate::api::error::require_perm(&svc, "members.override")?;
+    crate::api::error::require_perm(&svc, "members.start_date.change")?;
     let reason = input.reason.trim().to_string();
     let by = crate::api::subscription_change::signed_in_name(&svc);
     let corrected = crate::service::additional_service::correct_member_subscription(&svc.repo, id, input, by.as_deref())

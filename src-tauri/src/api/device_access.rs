@@ -235,7 +235,7 @@ pub async fn api_device_biometric_summary(
     let rows: Vec<(i64, i64, i64)> = sqlx::query_as(
         "SELECT e.subject_id, \
                 MAX(c.method = 'face'), \
-                SUM(c.method = 'finger') \
+                COUNT(DISTINCT CASE WHEN c.method = 'finger' THEN c.finger_index END) \
            FROM device_enrollment e \
            JOIN device_credential c ON c.enrollment_id = e.id \
           WHERE e.subject_type = ? AND c.state = 'enrolled' \
@@ -855,6 +855,25 @@ pub async fn api_device_on_device_subject_ids(
     else {
         return Ok(Vec::new());
     };
+
+    // DS-F881: on the terminals means written to every one of them. Someone missing
+    // from any terminal is flagged, since they cannot get in through that door.
+    if terminal.kind == crate::service::device::KIND_DSF881 {
+        let ids: Vec<(i64,)> = sqlx::query_as(
+            "SELECT e.subject_id FROM device_enrollment e \
+               JOIN device_terminal t ON t.id = e.terminal_id \
+              WHERE t.kind = ? AND e.subject_type = ? AND e.last_pushed_at IS NOT NULL \
+              GROUP BY e.subject_id \
+             HAVING COUNT(*) = (SELECT COUNT(*) FROM device_terminal WHERE kind = ?)",
+        )
+        .bind(crate::service::device::KIND_DSF881)
+        .bind(&subject_type)
+        .bind(crate::service::device::KIND_DSF881)
+        .fetch_all(&svc.repo.pool)
+        .await
+        .map_err(|e| ApiError::Database(e.to_string()))?;
+        return Ok(ids.into_iter().map(|(id,)| id).collect());
+    }
 
     let ids: Vec<(i64,)> = sqlx::query_as(&format!(
         "SELECT e.subject_id FROM device_enrollment e \

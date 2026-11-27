@@ -18,10 +18,12 @@ export interface ServiceDto {
   max_usage_count?: number | null;
   usage_type: string;
   status: string;
-  /** Set on a group plan: exactly how many people take it together. */
+  /** Set on a group plan: how many people take it together (exactly, or at least when `group_open_ended`). */
   group_size?: number | null;
   /** On a group plan, what `price` means. */
   group_pricing?: GroupPricing | null;
+  /** On a group plan: `group_size` is a minimum ("N or more") and the price is per person. */
+  group_open_ended?: boolean;
 }
 
 export type GroupPricing = "total" | "per_person";
@@ -29,6 +31,21 @@ export type GroupPricing = "total" | "per_person";
 /** Group plans are only given out through the Groups page. */
 export function isGroupPlan(s: Pick<ServiceDto, "group_size">): boolean {
   return s.group_size != null;
+}
+
+/** "3 people" or "3+ people" for a group plan. */
+export function groupSizeLabel(s: { group_size?: number | null; group_open_ended?: boolean }): string {
+  if (s.group_size == null) return "";
+  return `${s.group_size}${s.group_open_ended ? "+" : ""} people`;
+}
+
+/** Whether `people` is a size a group plan accepts. */
+export function groupSizeFits(
+  s: { group_size?: number | null; group_open_ended?: boolean },
+  people: number,
+): boolean {
+  if (s.group_size == null) return false;
+  return s.group_open_ended ? people >= s.group_size && people <= 50 : people === s.group_size;
 }
 
 export async function fingerprintStatusGet(): Promise<{
@@ -67,6 +84,7 @@ export interface CreateServiceInput {
   status: "active" | "inactive";
   group_size?: number | null;
   group_pricing?: GroupPricing | null;
+  group_open_ended?: boolean;
 }
 
 export interface UpdateServiceInput extends CreateServiceInput {}
@@ -586,6 +604,9 @@ export interface PotentialCustomerDto {
   objective?: string | null;
   /** "local" when added at the desk, "cloud" when it came from the website. */
   source?: "local" | "cloud";
+  /** SMS sent to them that did not fail, and when the last went out (ISO). */
+  sms_count?: number;
+  last_sms_at?: string | null;
 }
 
 /** What the prospects list is narrowed to. Every part is optional. */
@@ -1958,7 +1979,7 @@ export async function syncConfigUpdate(
 
 // --- Access-control device (ZKTeco terminal) ---
 
-export type DeviceKind = "senseface7a" | "zk9500";
+export type DeviceKind = "senseface7a" | "zk9500" | "dsf881";
 export type DeviceTransport = "push" | "pull";
 
 export interface DeviceConfig {
@@ -2055,6 +2076,214 @@ export async function deviceListenerPort(): Promise<number | null> {
 
 export async function deviceTestConnection(): Promise<DeviceConnectionTestResult> {
   return await invoke<DeviceConnectionTestResult>("api_device_test_connection");
+}
+
+// --- DS-F881 terminals (several per gym, app dials each one) ---
+
+export interface Dsf881Terminal {
+  id: number;
+  name: string;
+  ip_address: string;
+  port: number;
+  /** A password is stored. The password itself is never sent to the UI. */
+  has_password: boolean;
+  serial_number: string;
+  is_primary: boolean;
+  last_seen_at: string | null;
+  last_error: string | null;
+  /** Offered first for enrolment on the member screen. */
+  is_enroll_default: boolean;
+  connected: boolean;
+  /** Changes waiting to be written to this terminal. */
+  pending: number;
+  /** People automatic retrying gave up on for this terminal. */
+  blocked: number;
+}
+
+export interface Dsf881TestResult {
+  ok: boolean;
+  serial_number: string | null;
+  latency_ms: number | null;
+  message: string;
+}
+
+export async function dsf881TerminalsList(): Promise<Dsf881Terminal[]> {
+  return await invoke<Dsf881Terminal[]>("api_dsf881_terminals_list");
+}
+
+/** Adds a terminal when `id` is omitted. A blank password keeps the stored one. */
+export async function dsf881TerminalSave(input: {
+  id?: number;
+  name: string;
+  ipAddress: string;
+  port?: number;
+  password?: string;
+}): Promise<Dsf881Terminal> {
+  return await invoke<Dsf881Terminal>("api_dsf881_terminal_save", {
+    id: input.id ?? null,
+    name: input.name,
+    ipAddress: input.ipAddress,
+    port: input.port ?? null,
+    password: input.password ?? null,
+  });
+}
+
+export async function dsf881TerminalRemove(id: number): Promise<void> {
+  await invoke<void>("api_dsf881_terminal_remove", { id });
+}
+
+export async function dsf881TerminalTest(id: number): Promise<Dsf881TestResult> {
+  return await invoke<Dsf881TestResult>("api_dsf881_terminal_test", { id });
+}
+
+export async function dsf881SetEnrollDefault(id: number): Promise<void> {
+  await invoke<void>("api_dsf881_set_enroll_default", { id });
+}
+
+/** Queues everyone onto one terminal. Returns how many people were queued. */
+export async function dsf881LoadTerminal(id: number): Promise<number> {
+  return await invoke<number>("api_dsf881_load_terminal", { id });
+}
+
+/** Opens one terminal's door, or the default terminal's. Returns the terminal name. */
+export async function dsf881Unlock(terminalId?: number): Promise<string> {
+  return await invoke<string>("api_dsf881_unlock", { terminalId: terminalId ?? null });
+}
+
+export interface Dsf881TerminalCredential {
+  method: AccessMethodKind;
+  finger_index: number;
+  /** "enrolled" = on this terminal; "pending" = waiting to be written. */
+  state: string;
+}
+
+export interface Dsf881SubjectTerminal {
+  terminal_id: number;
+  name: string;
+  connected: boolean;
+  is_enroll_default: boolean;
+  on_terminal: boolean;
+  pending: boolean;
+  last_pushed_at: string | null;
+  last_error: string | null;
+  blocked: boolean;
+  credentials: Dsf881TerminalCredential[];
+}
+
+export interface Dsf881SubjectMethod {
+  method: AccessMethodKind;
+  finger_index: number;
+  /** Card number. A PIN is never sent back. */
+  value: string | null;
+  on_terminals: number;
+  pending_terminals: number;
+}
+
+export interface Dsf881SubjectAccess {
+  device_pin: string;
+  terminal_count: number;
+  /** Unix seconds written to the terminals. */
+  expiration: number | null;
+  enabled: boolean;
+  reason: string;
+  methods: Dsf881SubjectMethod[];
+  terminals: Dsf881SubjectTerminal[];
+}
+
+export async function dsf881SubjectAccess(
+  subjectType: DeviceSubjectType,
+  subjectId: number
+): Promise<Dsf881SubjectAccess> {
+  return await invoke<Dsf881SubjectAccess>("api_dsf881_subject_access", { subjectType, subjectId });
+}
+
+export interface Dsf881SubjectPhoto {
+  mime: string;
+  /** Base64 of the image. */
+  data: string;
+  terminal_id: number;
+}
+
+/** The photo a DS-F881 terminal holds of this person, or null. Read live from the terminals. */
+export async function dsf881SubjectPhoto(
+  subjectType: DeviceSubjectType,
+  subjectId: number
+): Promise<Dsf881SubjectPhoto | null> {
+  return await invoke<Dsf881SubjectPhoto | null>("api_dsf881_subject_photo", { subjectType, subjectId });
+}
+
+export interface Dsf881EnrollOutcome {
+  ok: boolean;
+  device_pin: string;
+  message: string;
+  copied_to: number;
+}
+
+/** Captures at a terminal and waits for the person to present (up to ~90 s). */
+export async function dsf881Enroll(input: {
+  subjectType: DeviceSubjectType;
+  subjectId: number;
+  terminalId?: number;
+  method: "face" | "finger";
+  fingerIndex?: number;
+}): Promise<Dsf881EnrollOutcome> {
+  return await invoke<Dsf881EnrollOutcome>("api_dsf881_enroll", {
+    subjectType: input.subjectType,
+    subjectId: input.subjectId,
+    terminalId: input.terminalId ?? null,
+    method: input.method,
+    fingerIndex: input.fingerIndex ?? null,
+  });
+}
+
+export async function dsf881SetValue(
+  subjectType: DeviceSubjectType,
+  subjectId: number,
+  method: "card" | "password",
+  value: string
+): Promise<string> {
+  return await invoke<string>("api_dsf881_set_value", { subjectType, subjectId, method, value });
+}
+
+export async function dsf881RemoveCredential(
+  subjectType: DeviceSubjectType,
+  subjectId: number,
+  method: AccessMethodKind,
+  fingerIndex: number
+): Promise<boolean> {
+  return await invoke<boolean>("api_dsf881_remove_credential", { subjectType, subjectId, method, fingerIndex });
+}
+
+/** Re-sends a person to every terminal now, clearing stopped retries. */
+export async function dsf881ResyncSubject(subjectType: DeviceSubjectType, subjectId: number): Promise<void> {
+  await invoke<void>("api_dsf881_resync_subject", { subjectType, subjectId });
+}
+
+export interface Dsf881AuditRow {
+  kind: "missing" | "different" | "not_in_app";
+  device_pin: string;
+  subject_type: DeviceSubjectType | null;
+  subject_id: number | null;
+  name: string;
+  details: string[];
+}
+
+export interface Dsf881AuditResult {
+  terminal_id: number;
+  terminal_name: string;
+  checked_at: string;
+  expected: number;
+  matching: number;
+  other_users: number;
+  rows: Dsf881AuditRow[];
+}
+
+export async function dsf881Audit(terminalId: number): Promise<Dsf881AuditResult> {
+  return await invoke<Dsf881AuditResult>("api_dsf881_audit", { terminalId });
+}
+
+export async function dsf881RemoveUnlinked(terminalId: number, devicePin: string): Promise<void> {
+  await invoke<void>("api_dsf881_remove_unlinked", { terminalId, devicePin });
 }
 
 export type DeviceSubjectType = "member" | "staff";
@@ -2421,6 +2650,8 @@ export interface SmsHistoryItem {
   status: string;
   sent_at: string | null;
   member_id: number | null;
+  /** Set when it went to a prospect */
+  potential_customer_id?: number | null;
   created_at: string;
   /** Why a failed message failed */
   error_message: string | null;
@@ -2547,6 +2778,58 @@ export async function smsOutreachSend(
     template: opts.template || undefined,
   });
   return { success, failed };
+}
+
+// SMS to prospects (potential customers)
+export interface ProspectSmsConfig {
+  /** Automatic welcome soon after they sign up */
+  welcomeEnabled: boolean;
+  welcomeTemplate: string | null;
+  /** Automatic follow-ups, once for each number of days after signing up */
+  followupEnabled: boolean;
+  followupDays: number[];
+  followupTemplate: string | null;
+}
+
+export interface ProspectSmsCandidate {
+  id: number;
+  fullName: string;
+  phoneNumber: string;
+  serviceName: string | null;
+  status: string;
+  /** Days since they were added */
+  days: number;
+  /** Last SMS that did not fail (ISO) */
+  lastSmsAt: string | null;
+  smsCount: number;
+}
+
+export interface ProspectSmsAudience {
+  /** "pending" (default), "ignored" or "all"; joined prospects are never listed */
+  status?: "pending" | "ignored" | "all";
+  serviceId?: number;
+  /** Added at least / at most this many days ago */
+  minDays?: number;
+  maxDays?: number;
+  /** Leave out anyone texted within this many days */
+  notTextedDays?: number;
+}
+
+export async function smsProspectConfigGet(): Promise<ProspectSmsConfig> {
+  return await invoke<ProspectSmsConfig>("api_sms_prospect_config_get");
+}
+
+export async function smsProspectConfigUpdate(input: ProspectSmsConfig): Promise<void> {
+  await invoke("api_sms_prospect_config_update", { input });
+}
+
+export async function smsProspectCandidates(audience: ProspectSmsAudience): Promise<ProspectSmsCandidate[]> {
+  return await invoke<ProspectSmsCandidate[]>("api_sms_prospect_candidates", { audience });
+}
+
+/** Sends the template to each prospect with {name}, {days}, {service}, {gym} filled in. */
+export async function smsProspectSend(prospectIds: number[], template: string): Promise<SmsBatchResult> {
+  return await invoke<SmsBatchResult>("api_sms_prospect_send", { prospectIds, template });
 }
 
 // ---------------------------------------------------------------------------
@@ -4122,6 +4405,7 @@ export interface MemberGroupDto {
   service_name?: string | null;
   group_size?: number | null;
   group_pricing?: GroupPricing | null;
+  group_open_ended?: boolean;
   created_at: string;
   updated_at: string;
   /** Set while a pending group has already paid for the period it will start. */
@@ -4231,6 +4515,17 @@ export async function memberGroupUpdate(
 
 export async function memberGroupRemoveMember(groupId: number, memberId: number): Promise<MemberGroupDto> {
   return await invoke<MemberGroupDto>("api_member_group_remove_member", { groupId, memberId });
+}
+
+/**
+ * Correction: adds someone to a group with room, on the group's plan from the given
+ * date, without charging. Needs `groups.add_member`.
+ */
+export async function memberGroupAddMember(
+  groupId: number,
+  input: { member_id: number; subscription_start_date: string }
+): Promise<MemberGroupDto> {
+  return await invoke<MemberGroupDto>("api_member_group_add_member", { groupId, input });
 }
 
 // Changing plan part way through a period

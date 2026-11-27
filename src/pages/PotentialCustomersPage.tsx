@@ -25,6 +25,8 @@ import { useCalendar } from "../CalendarContext";
 import ConfirmModal from "../components/ConfirmModal";
 import MemberModal from "../components/MemberModal";
 import ProspectModal from "../components/ProspectModal";
+import ProspectSmsModal, { type ProspectSmsTarget } from "../components/ProspectSmsModal";
+import { prospectBatchSummary } from "../utils/prospectSms";
 import {
   Badge,
   CardGrid,
@@ -67,17 +69,24 @@ function ago(iso: string, calendar: { calendar: "gc" | "et" }): string {
   return formatDate(d, calendar);
 }
 
+/** Whole days since they were added. */
+function daysSince(iso: string): number {
+  return Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 86400000));
+}
+
 /** Row actions beyond Convert, in a small menu. */
 function RowMenu({
   p,
   onEdit,
   onStatus,
   onDelete,
+  onSms,
 }: {
   p: PotentialCustomerDto;
   onEdit: () => void;
   onStatus: (s: "pending" | "ignored") => void;
   onDelete: () => void;
+  onSms?: () => void;
 }) {
   const canDelete = useAuth().can("prospects.delete");
   const [open, setOpen] = useState(false);
@@ -145,6 +154,7 @@ function RowMenu({
             zIndex: 30,
           }}
         >
+          {p.status !== "converted" && onSms && item("Send SMS", onSms)}
           {p.status !== "converted" && item("Edit details", onEdit)}
           {p.status === "pending" && item("Mark not interested", () => onStatus("ignored"))}
           {p.status === "ignored" && item("Move back to waiting", () => onStatus("pending"))}
@@ -184,6 +194,31 @@ export default function PotentialCustomersPage() {
   const [converting, setConverting] = useState<PotentialCustomerDto | null>(null);
   const [toDelete, setToDelete] = useState<PotentialCustomerDto | null>(null);
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; text: string; memberId?: number } | null>(null);
+  // SMS: one prospect needs sms.send, several (ticked rows) need sms.bulk; the backend checks too.
+  const { can } = useAuth();
+  const canSms = can("sms.send");
+  const canBulkSms = can("sms.bulk");
+  const [selected, setSelected] = useState<Map<number, PotentialCustomerDto>>(new Map());
+  const [smsTargets, setSmsTargets] = useState<ProspectSmsTarget[] | null>(null);
+
+  const toTarget = (p: PotentialCustomerDto): ProspectSmsTarget => ({
+    id: p.id,
+    name: p.full_name,
+    phone: p.phone_number,
+    days: daysSince(p.registered_at),
+    service: serviceName(p.service_id)?.name ?? null,
+    smsCount: p.sms_count ?? 0,
+    lastSmsAt: p.last_sms_at ?? null,
+  });
+
+  const toggleSelected = (p: PotentialCustomerDto) =>
+    setSelected((prev) => {
+      const next = new Map(prev);
+      if (next.has(p.id)) next.delete(p.id);
+      else next.set(p.id, p);
+      return next;
+    });
+  const selectable = (p: PotentialCustomerDto) => p.status !== "converted";
 
   useEffect(() => {
     const t = window.setTimeout(() => setQ(search.trim()), 250);
@@ -388,6 +423,21 @@ export default function PotentialCustomersPage() {
         <span style={{ fontSize: 12.5, color: UI.muted, marginLeft: "auto" }}>
           {counts ? `${counts.matching.toLocaleString()} prospect${counts.matching === 1 ? "" : "s"}` : ""}
         </span>
+        {canBulkSms && selected.size > 0 && (
+          <>
+            <button type="button" className="button ghost" onClick={() => setSelected(new Map())} style={{ fontSize: 12, padding: "7px 12px" }}>
+              Clear ({selected.size})
+            </button>
+            <button
+              type="button"
+              className="button"
+              onClick={() => setSmsTargets([...selected.values()].map(toTarget))}
+              style={{ fontSize: 12, padding: "7px 14px", fontWeight: 600 }}
+            >
+              Send SMS to {selected.size}
+            </button>
+          </>
+        )}
       </Toolbar>
 
       {filtersOn && (
@@ -420,6 +470,7 @@ export default function PotentialCustomersPage() {
       <div style={{ opacity: loading && items.length > 0 ? 0.6 : 1, transition: "opacity 120ms" }}>
         <TableCard minWidth={820} fixed>
           <colgroup>
+            {canBulkSms && <col style={{ width: 40 }} />}
             <col style={{ width: "25%" }} />
             <col style={{ width: "15%" }} />
             <col style={{ width: "19%" }} />
@@ -430,6 +481,23 @@ export default function PotentialCustomersPage() {
           </colgroup>
           <thead>
             <tr>
+              {canBulkSms && (
+                <th style={{ ...TH, paddingRight: 0 }}>
+                  <input
+                    type="checkbox"
+                    aria-label="Select all on this page"
+                    checked={items.some(selectable) && items.filter(selectable).every((p) => selected.has(p.id))}
+                    onChange={(e) =>
+                      setSelected((prev) => {
+                        const next = new Map(prev);
+                        items.filter(selectable).forEach((p) => (e.target.checked ? next.set(p.id, p) : next.delete(p.id)));
+                        return next;
+                      })
+                    }
+                    style={{ accentColor: "var(--c-ffffff)", cursor: "pointer" }}
+                  />
+                </th>
+              )}
               <th style={TH}>Prospect</th>
               <th style={TH}>Phone</th>
               <th style={TH}>Interested in</th>
@@ -442,13 +510,13 @@ export default function PotentialCustomersPage() {
           <tbody>
             {loading && items.length === 0 ? (
               <tr>
-                <td colSpan={7} style={{ ...TD, padding: 36, textAlign: "center", color: UI.muted }}>
+                <td colSpan={canBulkSms ? 8 : 7} style={{ ...TD, padding: 36, textAlign: "center", color: UI.muted }}>
                   Loading prospects…
                 </td>
               </tr>
             ) : items.length === 0 ? (
               <tr>
-                <td colSpan={7} style={{ ...TD, borderBottom: "none" }}>
+                <td colSpan={canBulkSms ? 8 : 7} style={{ ...TD, borderBottom: "none" }}>
                   <EmptyState
                     title={q || filtersOn ? "No prospects match these filters." : status === "pending" ? "Nobody is waiting to join." : "No prospects here yet."}
                     sub={q ? undefined : "Add someone who asked about joining, or sync the website's sign-ups."}
@@ -474,6 +542,19 @@ export default function PotentialCustomersPage() {
                     onClick={() => (canConvert ? setEditing(p) : p.converted_to_member_id != null && openMember(p.converted_to_member_id))}
                     style={{ cursor: "pointer" }}
                   >
+                    {canBulkSms && (
+                      <td style={{ ...TD, paddingRight: 0 }} onClick={(e) => e.stopPropagation()}>
+                        {selectable(p) && (
+                          <input
+                            type="checkbox"
+                            aria-label={`Select ${p.full_name}`}
+                            checked={selected.has(p.id)}
+                            onChange={() => toggleSelected(p)}
+                            style={{ accentColor: "var(--c-ffffff)", cursor: "pointer" }}
+                          />
+                        )}
+                      </td>
+                    )}
                     <td style={TD}>
                       <Clip style={{ color: UI.text, fontWeight: 600, fontSize: 13.5 }}>{p.full_name}</Clip>
                       <Clip style={{ fontSize: 11.5, color: UI.faint }} title={[p.email, p.notes].filter(Boolean).join(" · ")}>
@@ -499,6 +580,14 @@ export default function PotentialCustomersPage() {
                     </td>
                     <td style={TD}>
                       <Badge tone={st.tone}>{st.label}</Badge>
+                      {(p.sms_count ?? 0) > 0 && p.last_sms_at && (
+                        <div
+                          style={{ fontSize: 11, color: UI.faint, marginTop: 4, whiteSpace: "nowrap" }}
+                          title={`${p.sms_count} SMS sent; last on ${formatDate(p.last_sms_at, calendar)}`}
+                        >
+                          Texted {p.sms_count}× · {ago(p.last_sms_at, calendar).toLowerCase()}
+                        </div>
+                      )}
                     </td>
                     <td style={{ ...TD, textAlign: "right" }}>
                       <div style={{ display: "inline-flex", gap: 6, alignItems: "center" }}>
@@ -529,7 +618,13 @@ export default function PotentialCustomersPage() {
                             </button>
                           )
                         )}
-                        <RowMenu p={p} onEdit={() => setEditing(p)} onStatus={(s) => setProspectStatus(p, s)} onDelete={() => setToDelete(p)} />
+                        <RowMenu
+                          p={p}
+                          onEdit={() => setEditing(p)}
+                          onStatus={(s) => setProspectStatus(p, s)}
+                          onDelete={() => setToDelete(p)}
+                          onSms={canSms ? () => setSmsTargets([toTarget(p)]) : undefined}
+                        />
                       </div>
                     </td>
                   </tr>
@@ -576,6 +671,19 @@ export default function PotentialCustomersPage() {
             const name = converting.full_name;
             setConverting(null);
             setFeedback({ type: "success", text: `${name} is now a member.`, memberId: m.id });
+            fetchList();
+          }}
+        />
+      )}
+
+      {smsTargets && smsTargets.length > 0 && (
+        <ProspectSmsModal
+          targets={smsTargets}
+          onClose={() => setSmsTargets(null)}
+          onSent={(r) => {
+            setSmsTargets(null);
+            if (r.sent > 0) setSelected(new Map());
+            setFeedback({ type: r.failed === 0 ? "success" : "error", text: prospectBatchSummary(r) });
             fetchList();
           }}
         />

@@ -336,7 +336,13 @@ pub async fn start_due_renewal(repo_ctx: &RepositoryContext, member_id: i64) -> 
         }
     }
     // Renewing on an individual plan is how someone carries on alone, as on reactivation.
-    let _ = crate::repository::member_group::leave_current_group(&repo_ctx.pool, member_id).await;
+    // A group plan here was queued by a group renewal, so they stay in their group.
+    let group_renewal = crate::service::member::is_group_plan(&repo_ctx.pool, q.service_id)
+        .await
+        .unwrap_or(false);
+    if !group_renewal {
+        let _ = crate::repository::member_group::leave_current_group(&repo_ctx.pool, member_id).await;
+    }
     let _ = crate::service::sync::mark_for_sync(&repo_ctx.pool, "member", member_id).await;
     crate::service::device_sync::queue_subject_sync_quiet(repo_ctx, "member", member_id).await;
     log::info!("Member {} moved onto the renewal paid ahead ({})", member_id, q.service_name);

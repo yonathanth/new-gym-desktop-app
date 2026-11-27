@@ -553,7 +553,7 @@ export default function ServicesPage() {
                             {s.group_size != null && (
                               <Badge tone="accent">
                                 <span style={{ textTransform: "none" }}>
-                                  Group of {s.group_size} · {s.group_pricing === "per_person" ? "priced per person" : "priced for the group"}
+                                  Group of {s.group_size}{s.group_open_ended ? " or more" : ""} · {s.group_pricing === "per_person" ? "priced per person" : "priced for the group"}
                                 </span>
                               </Badge>
                             )}
@@ -1111,6 +1111,7 @@ export default function ServicesPage() {
               usage_type: planToDelete.usage_type === "limited" ? "limited" : "unlimited",
               group_size: planToDelete.group_size ?? null,
               group_pricing: planToDelete.group_pricing ?? null,
+              group_open_ended: planToDelete.group_open_ended ?? false,
               status: "inactive",
             });
             loadMemberships();

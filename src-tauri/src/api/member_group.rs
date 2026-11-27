@@ -3,7 +3,7 @@ use tauri::State;
 use super::error::ApiError;
 use crate::service::audit;
 use crate::service::member_group::{
-    self as groups, ActivateGroupInput, AssignExistingInput, CreateGroupInput, GroupError,
+    self as groups, ActivateGroupInput, AddMemberInput, AssignExistingInput, CreateGroupInput, GroupError,
     GroupIndexEntry, MemberGroupDto, RenewGroupInput, StartReport, UpdateGroupInput,
 };
 use crate::service::ServiceContext;
@@ -86,7 +86,7 @@ pub async fn api_member_group_create(
     svc: State<'_, ServiceContext>,
     input: CreateGroupInput,
 ) -> Result<MemberGroupDto, ApiError> {
-    crate::api::error::require_perm(&svc, "groups.manage")?;
+    crate::api::error::require_perm(&svc, "groups.create")?;
     crate::api::service::require_sponsored_assign(&svc, crate::service::sponsored::Kind::Plan, input.service_id).await?;
     let pending = !input.activate_now;
     let report = groups::create_group(&svc.repo, input)
@@ -110,7 +110,7 @@ pub async fn api_member_group_activate(
     group_id: i64,
     input: ActivateGroupInput,
 ) -> Result<MemberGroupDto, ApiError> {
-    crate::api::error::require_perm(&svc, "groups.manage")?;
+    crate::api::error::require_perm(&svc, "groups.activate")?;
     let report = groups::activate_group(&svc.repo, group_id, input)
         .await
         .map_err(ApiError::from)?;
@@ -126,9 +126,10 @@ pub async fn api_member_group_renew(
     group_id: i64,
     input: RenewGroupInput,
 ) -> Result<MemberGroupDto, ApiError> {
-    crate::api::error::require_perm(&svc, "groups.manage")?;
+    crate::api::error::require_perm(&svc, "groups.renew")?;
     crate::api::service::require_sponsored_assign(&svc, crate::service::sponsored::Kind::Plan, input.service_id).await?;
-    let report = groups::renew_group(&svc.repo, group_id, input)
+    let by = crate::api::subscription_change::signed_in_name(&svc);
+    let report = groups::renew_group(&svc.repo, group_id, input, by.as_deref())
         .await
         .map_err(ApiError::from)?;
     let g = &report.group;
@@ -137,14 +138,14 @@ pub async fn api_member_group_renew(
     Ok(report.group)
 }
 
-/// Open to every role, but only while a manager has it switched on in Settings; the
-/// service refuses it otherwise.
+/// Needs `groups.assign`, and only works while a manager has it switched on in
+/// Settings; the service refuses it otherwise.
 #[tauri::command]
 pub async fn api_member_group_assign_existing(
     svc: State<'_, ServiceContext>,
     input: AssignExistingInput,
 ) -> Result<MemberGroupDto, ApiError> {
-    crate::api::error::require_perm(&svc, "groups.manage")?;
+    crate::api::error::require_perm(&svc, "groups.assign")?;
     crate::api::service::require_sponsored_assign(&svc, crate::service::sponsored::Kind::Plan, input.service_id).await?;
     let report = groups::assign_existing(&svc.repo, input)
         .await
@@ -166,7 +167,7 @@ pub async fn api_member_group_update(
     group_id: i64,
     input: UpdateGroupInput,
 ) -> Result<MemberGroupDto, ApiError> {
-    crate::api::error::require_perm(&svc, "groups.manage")?;
+    crate::api::error::require_perm(&svc, "groups.edit")?;
     let before = groups::get_group(&svc.repo, group_id).await.ok();
     let g = groups::update_group(&svc.repo, group_id, input)
         .await
@@ -194,13 +195,57 @@ pub async fn api_member_group_update(
     Ok(g)
 }
 
+/// Correction: adds someone to a group with room, on the group's plan from the date
+/// given, without charging. Needs `groups.add_member` (supervisors and admins).
+#[tauri::command]
+pub async fn api_member_group_add_member(
+    svc: State<'_, ServiceContext>,
+    group_id: i64,
+    input: AddMemberInput,
+) -> Result<MemberGroupDto, ApiError> {
+    crate::api::error::require_perm(&svc, "groups.add_member")?;
+    let member_id = input.member_id;
+    let start = input.subscription_start_date;
+    let g = groups::add_member(&svc.repo, group_id, input)
+        .await
+        .map_err(ApiError::from)?;
+    let added = g.members.iter().find(|m| m.member_id == member_id);
+    let who = added.map(|m| m.full_name.clone()).unwrap_or_else(|| "Member".into());
+    audit::record(
+        &svc,
+        audit::Entry {
+            area: audit::AREA_GROUP,
+            action: "update",
+            entity_type: Some("member_group"),
+            entity_id: Some(g.id),
+            summary: format!(
+                "Added {} (#{}) to group '{}' as a correction (no payment), on {} from {}",
+                who,
+                member_id,
+                g.name,
+                plan(&g),
+                start.format("%Y-%m-%d")
+            ),
+            detail: Some(serde_json::json!({
+                "added": format!("{} (#{})", who, member_id),
+                "start": start,
+                "end": added.map(|m| m.subscription_end_date),
+                "payment": "none (correction)",
+                "members": g.members.iter().map(|m| format!("{} (#{})", m.full_name, m.member_id)).collect::<Vec<_>>(),
+            })),
+        },
+    )
+    .await;
+    Ok(g)
+}
+
 #[tauri::command]
 pub async fn api_member_group_remove_member(
     svc: State<'_, ServiceContext>,
     group_id: i64,
     member_id: i64,
 ) -> Result<MemberGroupDto, ApiError> {
-    crate::api::error::require_perm(&svc, "groups.manage")?;
+    crate::api::error::require_perm(&svc, "groups.remove_member")?;
     let g = groups::remove_member(&svc.repo, group_id, member_id)
         .await
         .map_err(ApiError::from)?;

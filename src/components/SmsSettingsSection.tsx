@@ -4,7 +4,10 @@ import {
   smsConfigUpdate,
   smsOutreachConfigGet,
   smsOutreachConfigUpdate,
+  smsProspectConfigGet,
+  smsProspectConfigUpdate,
   type OutreachConfig,
+  type ProspectSmsConfig,
   type SmsConfigDto,
 } from "../api/tauri";
 import SmsLengthHint from "./SmsLengthHint";
@@ -25,6 +28,11 @@ const DEFAULTS = {
   welcome: "Welcome {name}! Thank you for joining us. We're excited to have you!",
   thankYou: "Hi {name}, thank you for renewing! We appreciate your continued trust. Enjoy {service}!",
   progress: "Hi {name}, your progress since last time: {changes}. Keep it up!",
+  // Same as sms_prospects.rs; {gym} falls back to "our gym" there.
+  prospectWelcome:
+    "Hi {name}, thank you for your interest in {gym}! We'd love to see you. Visit us anytime to get started.",
+  prospectFollowup:
+    "Hi {name}, you asked about joining {gym} {days} days ago. We're ready when you are! Come in and start your journey.",
 };
 
 /** Sample values for the previews. */
@@ -194,9 +202,11 @@ export default function SmsSettingsSection({
 }) {
   const [sms, setSms] = useState<SmsConfigDto | null>(null);
   const [outreach, setOutreach] = useState<OutreachConfig | null>(null);
+  const [prospect, setProspect] = useState<ProspectSmsConfig | null>(null);
   const [apiKey, setApiKey] = useState("");
   const [reminderDaysText, setReminderDaysText] = useState("");
   const [absenceDaysText, setAbsenceDaysText] = useState("");
+  const [followupDaysText, setFollowupDaysText] = useState("");
   const [inactiveCustom, setInactiveCustom] = useState(false);
   const [customMin, setCustomMin] = useState("0");
   const [customMax, setCustomMax] = useState("");
@@ -204,10 +214,12 @@ export default function SmsSettingsSection({
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    Promise.all([smsConfigGet(), smsOutreachConfigGet()])
-      .then(([s, o]) => {
+    Promise.all([smsConfigGet(), smsOutreachConfigGet(), smsProspectConfigGet()])
+      .then(([s, o, p]) => {
         setSms(s);
         setOutreach(o);
+        setProspect(p);
+        setFollowupDaysText(p.followupDays.length ? p.followupDays.join(", ") : "1, 3, 7");
         setReminderDaysText(s.reminder_days.join(", "));
         setAbsenceDaysText(o.absenceDays.join(", "));
         const preset = o.inactiveMaxDays == null && INACTIVE_AUDIENCES.some((a) => a.minDays === o.inactiveMinDays);
@@ -220,12 +232,13 @@ export default function SmsSettingsSection({
       .catch((e) => setLoadError(errorText(e, "Failed to load SMS settings")));
   }, []);
 
-  if (!sms || !outreach) {
+  if (!sms || !outreach || !prospect) {
     return <div style={{ ...card, color: "var(--c-94a3b8)", fontSize: 14 }}>{loadError ?? "Loading…"}</div>;
   }
 
   const setS = (patch: Partial<SmsConfigDto>) => setSms({ ...sms, ...patch });
   const setO = (patch: Partial<OutreachConfig>) => setOutreach({ ...outreach, ...patch });
+  const setP = (patch: Partial<ProspectSmsConfig>) => setProspect({ ...prospect, ...patch });
 
   const inactiveMin = inactiveCustom
     ? Math.max(0, parseInt(customMin, 10) || 0)
@@ -245,6 +258,10 @@ export default function SmsSettingsSection({
       }
       if (outreach.absenceEnabled && absenceDays.length === 0) {
         throw new Error("Absent members: enter at least one number of days absent");
+      }
+      const followupDays = parseDays(followupDaysText, false);
+      if (prospect.followupEnabled && followupDays.length === 0) {
+        throw new Error("Prospect follow-ups: enter at least one number of days");
       }
       await smsConfigUpdate({
         token: apiKey.trim() || undefined,
@@ -268,8 +285,10 @@ export default function SmsSettingsSection({
         inactiveMaxDays: inactiveMax,
         inactiveTemplate: outreach.inactiveTemplate,
       });
+      await smsProspectConfigUpdate({ ...prospect, followupDays });
       setSms({ ...sms, reminder_days: reminderDays, has_token: sms.has_token || apiKey.trim() !== "" });
       setOutreach({ ...outreach, absenceDays, inactiveMinDays: inactiveMin, inactiveMaxDays: inactiveMax });
+      setProspect({ ...prospect, followupDays });
       setApiKey("");
       onShowToast("SMS settings saved");
     } catch (e) {
@@ -427,6 +446,42 @@ export default function SmsSettingsSection({
                 ))}
               </div>
             </div>
+          </div>
+        </MessageRow>
+
+        <MessageRow
+          title="Prospect welcome"
+          description="Prospects from the website or the desk, soon after they sign up (between 9:00 and 20:00; evening sign-ups get it the next morning). Prospects added before this is switched on are not texted."
+          enabled={prospect.welcomeEnabled}
+          onToggle={(on) => setP({ welcomeEnabled: on })}
+          template={prospect.welcomeTemplate ?? ""}
+          onTemplate={(t) => setP({ welcomeTemplate: t })}
+          fallback={DEFAULTS.prospectWelcome}
+          tags={["{name}", "{service}", "{gym}"]}
+        />
+
+        <MessageRow
+          title="Prospect follow-ups"
+          description="Prospects still waiting to join, once for each number of days after they signed up. Stops when they join, are marked not interested, or their number belongs to a member. At most one message a day each."
+          enabled={prospect.followupEnabled}
+          onToggle={(on) => setP({ followupEnabled: on })}
+          template={prospect.followupTemplate ?? ""}
+          onTemplate={(t) => setP({ followupTemplate: t })}
+          fallback={DEFAULTS.prospectFollowup}
+          tags={["{name}", "{days}", "{service}", "{gym}"]}
+        >
+          <div>
+            <span style={fieldLabel}>Days after signing up</span>
+            <input
+              className="input"
+              value={followupDaysText}
+              onChange={(e) => setFollowupDaysText(e.target.value)}
+              placeholder="1, 3, 7"
+              style={{ ...inputStyle, maxWidth: 220 }}
+            />
+            <p style={hint}>
+              Separate with commas. A step missed while the app was closed still goes out up to 2 days late.
+            </p>
           </div>
         </MessageRow>
       </div>

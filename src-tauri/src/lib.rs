@@ -125,6 +125,23 @@ pub fn run() {
               // Deliberately no roster push here. Records reach the terminal when
               // someone is saved, renewed or expires, and otherwise only when a person
               // asks for it — from Sync Now or the device reconcile page.
+            } else if terminal
+              .as_ref()
+              .map(|t| t.kind == crate::service::device::KIND_DSF881)
+              .unwrap_or(false)
+            {
+              // DS-F881 terminals are reached over their own HTTP API when needed, so
+              // there is no listener to start. Above all, the USB fingerprint sidecar
+              // must not start: it would feed a second match stream into attendance.
+              crate::service::device_log::info("Startup: DS-F881 terminals are the active access device");
+              match crate::service::dsf881_sync::purge_orphans(&device_repo).await {
+                Ok(0) => {}
+                Ok(n) => log::info!("Cleared {} DS-F881 link(s) to deleted people on startup", n),
+                Err(e) => log::debug!("DS-F881 orphan purge on startup skipped: {}", e),
+              }
+              // Sends queued changes to each terminal and collects scans. It idles
+              // while the terminals are switched off in Settings.
+              crate::service::dsf881_sync::start_worker(&device_handle, &device_repo);
             } else {
               crate::service::device_log::info("Startup: USB fingerprint reader is the active access device. Select the SenseFace terminal in Settings and restart to use it instead.");
               #[cfg(target_os = "windows")]
@@ -224,6 +241,7 @@ pub fn run() {
       crate::api::member_group::api_member_group_assign_existing,
       crate::api::member_group::api_member_group_update,
       crate::api::member_group::api_member_group_remove_member,
+      crate::api::member_group::api_member_group_add_member,
       crate::api::member_group::api_member_group_activate,
       crate::api::device_access::api_device_relink_all,
       crate::api::settings::api_settings_update_group_assign,
@@ -389,6 +407,21 @@ pub fn run() {
         crate::api::device_access::api_device_unlink_subject,
         crate::api::device_access::api_device_unlock_door,
         crate::api::device_access::api_device_door_log,
+        crate::api::dsf881::api_dsf881_terminals_list,
+        crate::api::dsf881::api_dsf881_terminal_save,
+        crate::api::dsf881::api_dsf881_terminal_remove,
+        crate::api::dsf881::api_dsf881_terminal_test,
+        crate::api::dsf881::api_dsf881_subject_access,
+        crate::api::dsf881::api_dsf881_subject_photo,
+        crate::api::dsf881::api_dsf881_enroll,
+        crate::api::dsf881::api_dsf881_set_value,
+        crate::api::dsf881::api_dsf881_remove_credential,
+        crate::api::dsf881::api_dsf881_resync_subject,
+        crate::api::dsf881::api_dsf881_set_enroll_default,
+        crate::api::dsf881::api_dsf881_load_terminal,
+        crate::api::dsf881::api_dsf881_unlock,
+        crate::api::dsf881::api_dsf881_audit,
+        crate::api::dsf881::api_dsf881_remove_unlinked,
         // Health Metrics
         crate::api::health_metrics::api_health_metric_create,
         crate::api::health_metrics::api_health_metric_get_history,
@@ -427,6 +460,10 @@ pub fn run() {
       crate::api::sms::api_sms_outreach_config_update,
       crate::api::sms::api_sms_outreach_candidates,
       crate::api::sms::api_sms_outreach_send,
+      crate::api::sms::api_sms_prospect_config_get,
+      crate::api::sms::api_sms_prospect_config_update,
+      crate::api::sms::api_sms_prospect_candidates,
+      crate::api::sms::api_sms_prospect_send,
         // Multi-role Users & Auth
         crate::api::user::api_user_list,
         crate::api::user::api_user_login_accounts,

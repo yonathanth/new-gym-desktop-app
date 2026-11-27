@@ -902,6 +902,127 @@ mod tests {
         });
     }
 
+    /// A group renews together even when its people are at different points: the
+    /// expired start on the chosen date, the active renew ahead and stay in the group
+    /// when that period starts. A supervisor's correction adds someone to a group with
+    /// room without booking anything.
+    #[test]
+    fn group_renews_with_uneven_dates_and_corrections_add_people() {
+        use crate::service::member_group::{
+            self as groups, AddMemberInput, CreateGroupInput, GroupPaymentInput, NewGroupPerson, RenewGroupInput,
+        };
+        use crate::service::service::{create_service, CreateServiceInput};
+
+        fn no_payment() -> GroupPaymentInput {
+            GroupPaymentInput { payment_method_id: None, discount_code: None }
+        }
+        fn person(name: &str, phone: &str) -> NewGroupPerson {
+            NewGroupPerson { full_name: name.into(), phone_number: phone.into(), email: None }
+        }
+
+        block_on(async {
+            let pool = memory_pool().await;
+            MIGRATOR.run(&pool).await.expect("migrations should apply");
+            let ctx = crate::repository::RepositoryContext { pool: pool.clone() };
+            let count = |sql: &'static str| {
+                let pool = pool.clone();
+                async move { sqlx::query_as::<_, (i64,)>(sql).fetch_one(&pool).await.unwrap().0 }
+            };
+
+            let pair = create_service(&ctx, CreateServiceInput {
+                name: "Pair each".into(), period: 30, price: 500.0, category: "others".into(), color: None,
+                description: None, max_usage_count: None, usage_type: "unlimited".into(), status: "active".into(),
+                group_size: Some(2), group_pricing: Some("per_person".into()), group_open_ended: false,
+            }).await.unwrap();
+            let start_group = |name: &'static str, a: (&'static str, &'static str), b: (&'static str, &'static str)| {
+                let ctx = &ctx;
+                async move {
+                    groups::create_group(ctx, CreateGroupInput {
+                        name: name.into(), notes: None, service_id: pair.id, member_ids: vec![],
+                        new_members: vec![person(a.0, a.1), person(b.0, b.1)],
+                        subscription_start_date: chrono::Utc::now(), registration_fee_amount: None,
+                        activate_now: true, record_payment: None, payment: no_payment(),
+                    }).await.expect("group").group
+                }
+            };
+            let g = start_group("Uneven", ("Abebe", "0911000001"), ("Sara", "0911000002")).await;
+            let abebe = g.members.iter().find(|m| m.full_name == "Abebe").unwrap().member_id;
+            let sara = g.members.iter().find(|m| m.full_name == "Sara").unwrap().member_id;
+
+            // Abebe has expired; Sara still has ten days left.
+            let sara_end = chrono::Utc::now() + chrono::Duration::days(10);
+            sqlx::query("UPDATE member SET status = 'inactive' WHERE id = ?").bind(abebe).execute(&pool).await.unwrap();
+            sqlx::query("UPDATE member SET subscription_end_date = ? WHERE id = ?")
+                .bind(sara_end).bind(sara).execute(&pool).await.unwrap();
+
+            let chosen = chrono::Utc::now();
+            let renew = || RenewGroupInput {
+                service_id: pair.id, member_ids: vec![abebe, sara],
+                subscription_start_date: chosen, payment: no_payment(),
+            };
+            let g2 = groups::renew_group(&ctx, g.id, renew(), Some("desk")).await.expect("mixed renewal").group;
+            assert_eq!(g2.members.len(), 2, "nobody leaves the group");
+            let a = g2.members.iter().find(|m| m.member_id == abebe).unwrap();
+            let s = g2.members.iter().find(|m| m.member_id == sara).unwrap();
+            assert_eq!(a.status, "active");
+            assert_eq!(a.subscription_start_date.timestamp(), chosen.timestamp(), "expired start on the chosen date");
+            assert_eq!(s.subscription_end_date.timestamp(), sara_end.timestamp(), "the active period is untouched");
+
+            // Sara's share waits in the renewal queue, paying for the period after hers.
+            let q = crate::repository::subscription_change::queued_plan(&pool, sara).await.unwrap().expect("queued");
+            assert_eq!(q.service_id, pair.id);
+            assert_eq!(q.queued_by.as_deref(), Some("desk"));
+            let (tx_member, period_start): (Option<i64>, chrono::DateTime<chrono::Utc>) = sqlx::query_as(
+                "SELECT member_id, subscription_period_start FROM \"transaction\" WHERE id = ?",
+            ).bind(q.transaction_id.expect("share linked")).fetch_one(&pool).await.unwrap();
+            assert_eq!(tx_member, Some(sara));
+            assert_eq!(period_start.timestamp(), sara_end.timestamp());
+
+            // A second renewal while hers is still queued is refused, and changes nothing.
+            sqlx::query("UPDATE member SET status = 'inactive' WHERE id = ?").bind(abebe).execute(&pool).await.unwrap();
+            let txs = count("SELECT COUNT(*) FROM \"transaction\"").await;
+            let err = groups::renew_group(&ctx, g.id, renew(), None).await.err().expect("already queued");
+            assert!(err.to_string().contains("renewal paid ahead"));
+            assert_eq!(count("SELECT COUNT(*) FROM \"transaction\"").await, txs);
+            sqlx::query("UPDATE member SET status = 'active' WHERE id = ?").bind(abebe).execute(&pool).await.unwrap();
+
+            // When Sara's period ends the group plan takes over and she stays in the group.
+            sqlx::query("UPDATE member SET subscription_end_date = ? WHERE id = ?")
+                .bind(chrono::Utc::now() - chrono::Duration::hours(1)).bind(sara).execute(&pool).await.unwrap();
+            assert!(crate::service::renewal::start_due_renewal(&ctx, sara).await.unwrap());
+            let g3 = groups::get_group(&ctx, g.id).await.unwrap();
+            assert_eq!(g3.members.len(), 2, "a queued group renewal keeps them in the group");
+            assert!(g3.past_members.is_empty());
+
+            // Correction: a full group takes nobody.
+            let other = start_group("Other", ("Kebede", "0911000003"), ("Hana", "0911000004")).await;
+            let kebede = other.members[0].member_id;
+            let add = || AddMemberInput { member_id: kebede, subscription_start_date: chosen };
+            assert!(groups::add_member(&ctx, g.id, add()).await.err().unwrap().to_string().contains("full"));
+
+            // With room, someone in another group is refused until they leave it.
+            groups::remove_member(&ctx, g.id, abebe).await.unwrap();
+            assert!(groups::add_member(&ctx, g.id, add()).await.err().unwrap().to_string().contains("already in the group"));
+            crate::repository::member_group::leave_current_group(&pool, kebede).await.unwrap();
+
+            let txs = count("SELECT COUNT(*) FROM \"transaction\"").await;
+            let g4 = groups::add_member(&ctx, g.id, add()).await.expect("correction");
+            let k = g4.members.iter().find(|m| m.member_id == kebede).expect("added");
+            assert_eq!(k.subscription_start_date.timestamp(), chosen.timestamp());
+            assert_eq!((k.subscription_end_date - k.subscription_start_date).num_days(), 30);
+            assert_eq!(count("SELECT COUNT(*) FROM \"transaction\"").await, txs, "a correction books nothing");
+
+            // A frozen member is refused, so their held days are not lost.
+            let hana = other.members[1].member_id;
+            crate::repository::member_group::leave_current_group(&pool, hana).await.unwrap();
+            groups::remove_member(&ctx, g.id, kebede).await.unwrap();
+            sqlx::query("UPDATE member SET status = 'frozen' WHERE id = ?").bind(hana).execute(&pool).await.unwrap();
+            let err = groups::add_member(&ctx, g.id, AddMemberInput { member_id: hana, subscription_start_date: chosen })
+                .await.err().expect("frozen refused");
+            assert!(err.to_string().contains("frozen"));
+        });
+    }
+
     /// Group plans end to end: a group starts together on one payment booked the way
     /// the plan says, individual paths refuse group plans, and someone who renews on
     /// their own leaves the group.
@@ -927,6 +1048,7 @@ mod tests {
                 status: "active".into(),
                 group_size: size,
                 group_pricing: pricing.map(str::to_string),
+                group_open_ended: false,
             }
         }
         fn person(name: &str, phone: &str) -> NewGroupPerson {
@@ -1037,7 +1159,7 @@ mod tests {
             assert!(reactivate_member(&ctx, abebe.member_id, solo_renewal(couple.id)).await.is_err());
             sqlx::query("UPDATE member SET status = 'active'").execute(&pool).await.unwrap();
 
-            // Renewing needs everyone pending or inactive.
+            // Everyone expired here; renewing ahead for active members is tested on its own.
             let ids: Vec<i64> = g.members.iter().map(|m| m.member_id).collect();
             let renew = |svc: i64| RenewGroupInput {
                 service_id: svc,
@@ -1045,11 +1167,10 @@ mod tests {
                 subscription_start_date: chrono::Utc::now(),
                 payment: no_payment(),
             };
-            assert!(groups::renew_group(&ctx, g.id, renew(pair.id)).await.is_err(), "active members cannot renew yet");
             sqlx::query("UPDATE member SET status = 'inactive'").execute(&pool).await.unwrap();
 
             // 'per_person': one payment per member.
-            let g2 = groups::renew_group(&ctx, g.id, renew(pair.id)).await.expect("renewal").group;
+            let g2 = groups::renew_group(&ctx, g.id, renew(pair.id), None).await.expect("renewal").group;
             assert_eq!(g2.service_id, Some(pair.id));
             let rows: Vec<(Option<i64>, f64)> = sqlx::query_as(
                 "SELECT member_id, amount FROM \"transaction\" WHERE member_group_id = ? AND service_id = ? ORDER BY id",
@@ -1196,7 +1317,7 @@ mod tests {
             let plan = crate::service::service::create_service(&ctx, crate::service::service::CreateServiceInput {
                 name: "Couple".into(), period: 30, price: 1000.0, category: "others".into(), color: None,
                 description: None, max_usage_count: None, usage_type: "unlimited".into(), status: "active".into(),
-                group_size: Some(2), group_pricing: Some("total".into()),
+                group_size: Some(2), group_pricing: Some("total".into()), group_open_ended: false,
             }).await.unwrap();
             let g = crate::service::member_group::create_group(&ctx, crate::service::member_group::CreateGroupInput {
                 name: "Pair".into(), notes: None, service_id: plan.id, member_ids: vec![],
@@ -1479,7 +1600,7 @@ mod tests {
         crate::service::service::create_service(ctx, crate::service::service::CreateServiceInput {
             name: "Monthly".into(), period: 30, price: 1000.0, category: "gym".into(), color: None,
             description: None, max_usage_count: None, usage_type: "unlimited".into(), status: "active".into(),
-            group_size: None, group_pricing: None,
+            group_size: None, group_pricing: None, group_open_ended: false,
         }).await.unwrap().id
     }
 
@@ -1570,7 +1691,7 @@ mod tests {
             let plan = crate::service::service::create_service(&ctx, crate::service::service::CreateServiceInput {
                 name: "Couple".into(), period: 30, price: 1000.0, category: "others".into(), color: None,
                 description: None, max_usage_count: None, usage_type: "unlimited".into(), status: "active".into(),
-                group_size: Some(2), group_pricing: Some("per_person".into()),
+                group_size: Some(2), group_pricing: Some("per_person".into()), group_open_ended: false,
             }).await.unwrap();
             let no_payment = || mg::GroupPaymentInput { payment_method_id: None, discount_code: None };
             let people = || vec![
@@ -1612,7 +1733,7 @@ mod tests {
             mg::renew_group(&ctx, g.id, mg::RenewGroupInput {
                 service_id: plan.id, member_ids: ids.clone(),
                 subscription_start_date: chrono::Utc::now() + chrono::Duration::days(40), payment: no_payment(),
-            }).await.err().expect("a renewal whose payment fails must fail");
+            }, None).await.err().expect("a renewal whose payment fails must fail");
 
             let after: Vec<(i64, String, String)> = sqlx::query_as(
                 "SELECT id, status, CAST(subscription_start_date AS TEXT) FROM member ORDER BY id",
@@ -1869,7 +1990,7 @@ mod tests {
         crate::service::service::create_service(ctx, crate::service::service::CreateServiceInput {
             name: name.into(), period: 30, price, category: "gym".into(), color: None,
             description: None, max_usage_count: None, usage_type: "unlimited".into(), status: "active".into(),
-            group_size: None, group_pricing: None,
+            group_size: None, group_pricing: None, group_open_ended: false,
         }).await.unwrap().id
     }
 

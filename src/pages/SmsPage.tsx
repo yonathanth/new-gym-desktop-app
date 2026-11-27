@@ -18,10 +18,11 @@ import {
 } from "../api/tauri";
 import { formatDate } from "../utils/date";
 import SmsOutreachTab from "../components/SmsOutreachTab";
+import SmsProspectsTab from "../components/SmsProspectsTab";
 import SmsLengthHint from "../components/SmsLengthHint";
 import { useCalendar } from "../CalendarContext";
 
-type Tab = "send" | "renewal" | "outreach" | "history";
+type Tab = "send" | "renewal" | "outreach" | "prospects" | "history";
 type SendSubMode = "members" | "single" | "bulk";
 
 /** "Sent 12, failed 1: <first reason>" */
@@ -334,6 +335,28 @@ export default function SmsPage() {
             }}
           >
             Absent &amp; Inactive
+          </button>
+        )}
+
+        {canBulk && (
+          <button
+            onClick={() => {
+              setActiveTab("prospects");
+              setError(null);
+            }}
+            style={{
+              background: activeTab === "prospects" ? "rgba(var(--rgb-ov), 0.12)" : "transparent",
+              border: activeTab === "prospects" ? "1px solid rgba(var(--rgb-ov), 0.2)" : "1px solid transparent",
+              color: activeTab === "prospects" ? "var(--c-ffffff)" : "var(--c-94a3b8)",
+              borderRadius: 6,
+              padding: "6px 14px",
+              fontSize: 13,
+              fontWeight: activeTab === "prospects" ? 600 : 500,
+              cursor: "pointer",
+              transition: "all 120ms ease",
+            }}
+          >
+            Prospects
           </button>
         )}
 
@@ -977,6 +1000,8 @@ export default function SmsPage() {
 
       {activeTab === "outreach" && <SmsOutreachTab />}
 
+      {activeTab === "prospects" && <SmsProspectsTab />}
+
       {/* TAB 3: SMS HISTORY */}
       {activeTab === "history" && (
         <div
@@ -1091,6 +1116,9 @@ export default function SmsPage() {
                         </td>
                         <td style={{ padding: "12px 16px", color: "var(--c-ffffff)", fontSize: 13, fontFamily: "monospace" }}>
                           {h.phone_number}
+                          {h.potential_customer_id != null && (
+                            <div style={{ fontFamily: "inherit", fontSize: 11, color: "var(--c-a78bfa)", marginTop: 2 }}>Prospect</div>
+                          )}
                         </td>
                         <td style={{ padding: "12px 16px", color: "var(--c-94a3b8)", fontSize: 13, lineHeight: 1.4 }}>
                           {h.message}

@@ -129,7 +129,10 @@ const UNSENT_COLUMNS: &[(&str, &[&str])] = &[
             "finance_start_date",
         ],
     ),
-    ("device_terminal", &["comm_key", "last_roster_query_at", "roster_answer_started_at"]),
+    (
+        "device_terminal",
+        &["comm_key", "last_roster_query_at", "roster_answer_started_at", "last_record_id"],
+    ),
 ];
 
 /// Record tables keyed by something other than `id`.

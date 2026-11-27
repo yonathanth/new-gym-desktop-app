@@ -34,12 +34,13 @@ export function CalendarProvider({ children }: { children: any }) {
       window.dispatchEvent(
         new CustomEvent("calendar:changed", { detail: { mode: m } })
       );
-    } catch {
-      // revert if failed
+    } catch (e) {
+      // Revert, and tell the caller so it doesn't report a change that didn't stick.
       try {
         const s = await settingsGet();
         setModeState(s.calendar_system);
       } catch {}
+      throw e;
     }
   };
 

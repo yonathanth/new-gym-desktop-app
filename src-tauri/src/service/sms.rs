@@ -73,6 +73,8 @@ pub struct SmsHistoryItem {
     pub status: String,
     pub sent_at: Option<String>,
     pub member_id: Option<i64>,
+    /// Set when it went to a prospect rather than a member.
+    pub potential_customer_id: Option<i64>,
     pub created_at: String,
     /// Why a failed message failed.
     pub error_message: Option<String>,
@@ -186,7 +188,7 @@ pub async fn sms_config_update(repo: &RepositoryContext, input: SmsConfigInput) 
     Ok(())
 }
 
-async fn load_api_key(repo: &RepositoryContext) -> Result<String, SmsError> {
+pub(crate) async fn load_api_key(repo: &RepositoryContext) -> Result<String, SmsError> {
     get_sms_config(&repo.pool)
         .await?
         .sms_afro_token
@@ -316,13 +318,15 @@ fn map_status(provider: &str) -> &'static str {
     }
 }
 
-/// Sends one message and records it in the history, sent or failed.
-async fn send_and_record(
+/// Sends one message and records it in the history, sent or failed. `batch` is kept
+/// as the message's campaign id.
+pub(crate) async fn send_and_record(
     repo: &RepositoryContext,
     api_key: &str,
     phone: &str,
     message: &str,
     member_id: Option<i64>,
+    prospect_id: Option<i64>,
     batch: Option<&str>,
 ) -> Result<SmsMessageRecord, SmsError> {
     let outcome = match normalize_phone(phone) {
@@ -339,6 +343,7 @@ async fn send_and_record(
                 &repo.pool,
                 (!id.is_empty() && id != "0").then_some(id.as_str()),
                 member_id,
+                prospect_id,
                 &msisdn,
                 message,
                 "queued",
@@ -353,8 +358,19 @@ async fn send_and_record(
         }
         Err((number, e)) => {
             let err_msg = e.to_string();
-            insert_sms_message(&repo.pool, None, member_id, &number, message, "failed", batch, None, Some(&err_msg))
-                .await?;
+            insert_sms_message(
+                &repo.pool,
+                None,
+                member_id,
+                prospect_id,
+                &number,
+                message,
+                "failed",
+                batch,
+                None,
+                Some(&err_msg),
+            )
+            .await?;
             Err(e)
         }
     }
@@ -367,7 +383,7 @@ pub async fn sms_send_single(
     member_id: Option<i64>,
 ) -> Result<SmsMessageRecord, SmsError> {
     let api_key = load_api_key(repo).await?;
-    send_and_record(repo, &api_key, &phone, &message, member_id, None).await
+    send_and_record(repo, &api_key, &phone, &message, member_id, None, None).await
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -399,7 +415,7 @@ pub async fn sms_send_batch(
         if i > 0 {
             tokio::time::sleep(BATCH_PAUSE).await;
         }
-        match send_and_record(repo, &api_key, &r.phone, &r.message, r.member_id, Some(&batch)).await {
+        match send_and_record(repo, &api_key, &r.phone, &r.message, r.member_id, None, Some(&batch)).await {
             Ok(_) => result.sent += 1,
             Err(SmsError::Database(e)) => return Err(SmsError::Database(e)),
             Err(e) => {
@@ -448,6 +464,7 @@ pub async fn sms_history(
                 status: r.status,
                 sent_at: r.sent_at,
                 member_id: r.member_id,
+                potential_customer_id: r.potential_customer_id,
                 created_at: r.created_at,
                 error_message: r.error_message,
             }
@@ -574,7 +591,7 @@ pub async fn sms_send_renewal_to_members(
             continue;
         }
         let msg = renewal_message(config.sms_renewal_template.as_deref(), m, remaining);
-        match send_and_record(repo, &api_key, &m.phone_number, &msg, Some(m.id), None).await {
+        match send_and_record(repo, &api_key, &m.phone_number, &msg, Some(m.id), None, None).await {
             Ok(_) => sent += 1,
             Err(SmsError::Database(e)) => return Err(SmsError::Database(e)),
             Err(e) => {

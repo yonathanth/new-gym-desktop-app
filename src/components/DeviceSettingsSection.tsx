@@ -24,6 +24,7 @@ import {
   type DeviceBlockedSubjectDto,
 } from "../api/tauri";
 import { notifyAccessDeviceChanged } from "../utils/accessDevice";
+import Dsf881TerminalsPanel from "./Dsf881TerminalsPanel";
 
 const CARD_STYLE: React.CSSProperties = {
   background: "var(--c-141417)",
@@ -48,6 +49,12 @@ const DEVICE_KINDS: { value: DeviceKind; label: string; blurb: string }[] = [
     label: "ZKTeco SenseFace 7A",
     blurb:
       "Networked face/fingerprint terminal. Matches on the device and drives the magnetic lock itself, so the door keeps working when this computer is off.",
+  },
+  {
+    value: "dsf881",
+    label: "Daosafe DS-F881 (one or more terminals)",
+    blurb:
+      "Networked face/fingerprint terminals. Each matches on the device and drives its own door, and everyone registered is written to every terminal.",
   },
   {
     value: "zk9500",
@@ -173,11 +180,11 @@ export default function DeviceSettingsSection({
     };
   }, [applyConfig, loadDrift]);
 
-  const persist = useCallback(async (): Promise<DeviceConfig> => {
+  const persist = useCallback(async (overrides?: { enabled?: boolean }): Promise<DeviceConfig> => {
     const saved = await deviceConfigUpdate({
       name: name.trim(),
       kind,
-      enabled,
+      enabled: overrides?.enabled ?? enabled,
       transport,
       ipAddress: ipAddress.trim(),
       port: Number(port) || 0,
@@ -203,6 +210,7 @@ export default function DeviceSettingsSection({
   ]);
 
   const handleSave = async () => {
+    const wasDsf881 = config?.kind === "dsf881";
     setSaving(true);
     setError(null);
     setTestResult(null);
@@ -212,7 +220,9 @@ export default function DeviceSettingsSection({
       // than leaving the member modal offering the wrong enrollment flow.
       notifyAccessDeviceChanged();
       onShowToast(
-        saved.enabled
+        // DS-F881 terminals pick up the switch live; changing the device type still
+        // needs a restart, because that decides what starts at launch.
+        saved.enabled && !(saved.kind === "dsf881" && wasDsf881)
           ? "Device settings saved — restart the app to apply the change"
           : "Device settings saved"
       );
@@ -240,6 +250,23 @@ export default function DeviceSettingsSection({
     }
   };
 
+  // DS-F881 terminals start and stop without a restart, so their switch saves at once.
+  // Otherwise it is easy to flip it, miss the Save button below the terminal list, and
+  // find it off again on return.
+  const handleEnabledChange = async (next: boolean) => {
+    setEnabled(next);
+    if (!(kind === "dsf881" && config?.kind === "dsf881")) return;
+    setError(null);
+    try {
+      await persist({ enabled: next });
+      notifyAccessDeviceChanged();
+      onShowToast(next ? "Terminals switched on" : "Terminals switched off");
+    } catch (e: unknown) {
+      setEnabled(!next);
+      setError(getErrorMessage(e, "Could not save the setting"));
+    }
+  };
+
   if (loading) {
     return <div style={{ color: "var(--c-94a3b8)", fontSize: 13 }}>Loading device settings...</div>;
   }
@@ -263,6 +290,9 @@ export default function DeviceSettingsSection({
 
   const lastSeen = formatTimestamp(config?.last_seen_at ?? null);
   const isTerminal = kind === "senseface7a";
+  const isDsf881 = kind === "dsf881";
+  // Terminals hang off the saved device type, so the list appears once DS-F881 is saved.
+  const dsf881Saved = config?.kind === "dsf881";
   const statusColor = !enabled ? "var(--c-6b7280)" : config?.last_error ? "var(--c-ef4444)" : lastSeen ? "var(--c-22c55e)" : "var(--c-f59e0b)";
   const statusLabel = !enabled
     ? "Device Disabled"
@@ -331,7 +361,7 @@ export default function DeviceSettingsSection({
             <input
               type="checkbox"
               checked={enabled}
-              onChange={(e) => setEnabled(e.target.checked)}
+              onChange={(e) => handleEnabledChange(e.target.checked)}
               style={{ width: 18, height: 18, cursor: "pointer", accentColor: "var(--c-ffffff)" }}
             />
             <span style={{ fontWeight: 600, fontSize: 13, color: "var(--c-ffffff)" }}>
@@ -399,6 +429,30 @@ export default function DeviceSettingsSection({
           <div style={HINT_STYLE}>{DEVICE_KINDS.find((k) => k.value === kind)?.blurb}</div>
         </div>
       </div>
+
+      {isDsf881 && !dsf881Saved && (
+        <div style={{ ...CARD_STYLE, gap: 8 }}>
+          <div style={{ ...HINT_STYLE, marginTop: 0 }}>
+            Save Settings to switch this gym to DS-F881 terminals, then add each terminal by its IP address.
+          </div>
+        </div>
+      )}
+
+      {isDsf881 && dsf881Saved && (
+        <Dsf881TerminalsPanel
+          enabled={config?.enabled ?? false}
+          onShowToast={onShowToast}
+          onChanged={async () => {
+            // The first terminal is the main device row; keep this form in step with it
+            // so a later Save Settings does not write back stale values.
+            try {
+              applyConfig(await deviceConfigGet());
+            } catch {
+              /* the panel already reported its own result */
+            }
+          }}
+        />
+      )}
 
       {/* Network — only meaningful for the networked terminal */}
       {isTerminal && (

@@ -9,6 +9,9 @@ use serde::{Deserialize, Serialize};
 
 pub const KIND_SENSEFACE_7A: &str = "senseface7a";
 pub const KIND_ZK9500: &str = "zk9500";
+/// Daosafe DS-F881 face terminals. Unlike the SenseFace, the app dials each terminal's
+/// REST API, and a gym runs several of them as one roster. See `service::dsf881`.
+pub const KIND_DSF881: &str = "dsf881";
 /// The terminal dials in to the app. The only supported mode: the alternative
 /// (app dials the terminal over the binary SDK) needs a registered COM DLL on every
 /// gym PC and cannot buffer scans while the computer is off.
@@ -76,6 +79,7 @@ pub struct DeviceConfig {
 
 impl From<repository::device::DeviceTerminalRecord> for DeviceConfig {
     fn from(r: repository::device::DeviceTerminalRecord) -> Self {
+        let is_dsf881 = r.kind == KIND_DSF881;
         DeviceConfig {
             id: r.id,
             name: r.name,
@@ -85,7 +89,13 @@ impl From<repository::device::DeviceTerminalRecord> for DeviceConfig {
             ip_address: r.ip_address.unwrap_or_default(),
             port: r.port,
             serial_number: r.serial_number.unwrap_or_default(),
-            comm_key: r.comm_key.unwrap_or_default(),
+            // For a DS-F881 this column is the terminal's admin password. The terminal
+            // list manages it and it is never sent to the UI.
+            comm_key: if is_dsf881 {
+                String::new()
+            } else {
+                r.comm_key.unwrap_or_default()
+            },
             push_server_port: r.push_server_port,
             unlock_duration_ms: r.unlock_duration_ms,
             connected: is_connected(r.last_seen_at),
@@ -123,7 +133,18 @@ pub struct DeviceConnectionTestResult {
 
 pub async fn get_device_config(repo_ctx: &RepositoryContext) -> Result<DeviceConfig, DeviceError> {
     let rec = repository::device::get_or_init_primary(&repo_ctx.pool).await?;
-    Ok(DeviceConfig::from(rec))
+    let is_dsf881 = rec.kind == KIND_DSF881;
+    let mut cfg = DeviceConfig::from(rec);
+    // With several DS-F881s, "connected" means at least one terminal is reachable, so
+    // enrolment and the gate button are offered while any door works. Each terminal's
+    // own state is shown next to it.
+    if is_dsf881 {
+        cfg.connected = repository::device::list_by_kind(&repo_ctx.pool, KIND_DSF881)
+            .await?
+            .iter()
+            .any(|t| is_connected(t.last_seen_at));
+    }
+    Ok(cfg)
 }
 
 pub async fn update_device_config(
@@ -140,7 +161,7 @@ pub async fn update_device_config(
     }
 
     let kind = input.kind.trim();
-    if kind != KIND_SENSEFACE_7A && kind != KIND_ZK9500 {
+    if kind != KIND_SENSEFACE_7A && kind != KIND_ZK9500 && kind != KIND_DSF881 {
         return Err(DeviceError::Validation(format!(
             "Unsupported device type '{}'",
             kind
@@ -187,6 +208,20 @@ pub async fn update_device_config(
         .to_string();
 
     // The terminal dials in, so its IP is useful for diagnostics but never required.
+
+    // A DS-F881's address, port and password belong to the terminal list, which edits
+    // this same row. Keep them, so saving the device type can never overwrite them
+    // with stale form values, or with the blanked password the UI was given.
+    let (ip_address, port, serial_number, comm_key) = if kind == KIND_DSF881 {
+        (
+            current.ip_address.clone().unwrap_or_default(),
+            current.port,
+            current.serial_number.clone().unwrap_or_default(),
+            current.comm_key.clone().unwrap_or_default(),
+        )
+    } else {
+        (ip_address, port, serial_number, comm_key)
+    };
 
     let updated = repository::device::update_connection(
         &repo_ctx.pool,

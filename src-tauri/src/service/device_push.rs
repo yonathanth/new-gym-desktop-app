@@ -563,7 +563,7 @@ fn handle_attlog(
     });
 }
 
-async fn record_member(
+pub(crate) async fn record_member(
     app: &AppHandle,
     repo: &RepositoryContext,
     member_id: i64,
@@ -642,7 +642,7 @@ async fn record_member(
     }
 }
 
-async fn record_staff(app: &AppHandle, repo: &RepositoryContext, staff_id: i64, is_live: bool) {
+pub(crate) async fn record_staff(app: &AppHandle, repo: &RepositoryContext, staff_id: i64, is_live: bool) {
     match crate::service::staff::record_staff_scan(repo, staff_id).await {
         Ok(dto) => {
             if is_live {

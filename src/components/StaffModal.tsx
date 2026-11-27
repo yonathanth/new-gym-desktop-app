@@ -12,6 +12,13 @@ import {
   type StaffStatus,
 } from "../api/tauri";
 import AccessMethodsManager from "./AccessMethodsManager";
+import PersonPhoto from "./PersonPhoto";
+
+function staffInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+  return (parts[0] ?? "S").slice(0, 2).toUpperCase();
+}
 import { invalidateTrainerCache } from "./TrainerSelect";
 import { staffRoleList, type StaffRoleDto } from "../api/tauri";
 import { useActiveAccessDevice } from "../utils/accessDevice";
@@ -267,9 +274,19 @@ export default function StaffModal({
           boxShadow: "0 16px 40px rgba(var(--rgb-shade), calc(0.6 * var(--shade-k)))",
         }}
       >
-        <h3 style={{ margin: "0 0 16px 0", fontSize: 17, fontWeight: 700, color: "var(--c-ffffff)" }}>
-          {initial ? "Edit Staff Member" : "Add Staff Member"}
-        </h3>
+        <div style={{ display: "flex", alignItems: "center", gap: 12, margin: "0 0 16px 0" }}>
+          {initial && (
+            <PersonPhoto
+              subjectType="staff"
+              subjectId={initial.id}
+              fallback={staffInitials(initial.full_name)}
+              size={44}
+            />
+          )}
+          <h3 style={{ margin: 0, fontSize: 17, fontWeight: 700, color: "var(--c-ffffff)" }}>
+            {initial ? "Edit Staff Member" : "Add Staff Member"}
+          </h3>
+        </div>
 
         <div style={{ display: "flex", flexDirection: "column", gap: 12, marginBottom: 20 }}>
           <div>

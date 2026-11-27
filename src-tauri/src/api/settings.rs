@@ -34,7 +34,7 @@ pub async fn api_settings_update_calendar(
     svc: State<'_, ServiceContext>,
     input: UpdateCalendarInput,
 ) -> Result<SystemSettingsDto, ApiError> {
-    crate::api::error::require_perm(&svc, "settings.manage")?;
+    crate::api::error::require_perm(&svc, "settings.general")?;
     let updated = update_calendar(&svc.repo, input)
         .await
         .map_err(ApiError::from)?;
@@ -60,7 +60,7 @@ pub async fn api_settings_update_attendance_session_timeout(
     svc: State<'_, ServiceContext>,
     input: UpdateAttendanceSessionTimeoutInput,
 ) -> Result<SystemSettingsDto, ApiError> {
-    crate::api::error::require_perm(&svc, "settings.manage")?;
+    crate::api::error::require_perm(&svc, "settings.general")?;
     let updated = update_attendance_session_timeout(&svc.repo, input)
         .await
         .map_err(ApiError::from)?;
@@ -73,7 +73,7 @@ pub async fn api_settings_update_trainer_add_on_default(
     svc: State<'_, ServiceContext>,
     input: UpdateTrainerAddOnDefaultInput,
 ) -> Result<SystemSettingsDto, ApiError> {
-    crate::api::error::require_perm(&svc, "settings.manage")?;
+    crate::api::error::require_perm(&svc, "settings.general")?;
     let updated = update_trainer_add_on_default(&svc.repo, input)
         .await
         .map_err(ApiError::from)?;
@@ -86,7 +86,7 @@ pub async fn api_settings_update_registration_fee_default(
     svc: State<'_, ServiceContext>,
     input: UpdateRegistrationFeeDefaultInput,
 ) -> Result<SystemSettingsDto, ApiError> {
-    crate::api::error::require_perm(&svc, "settings.manage")?;
+    crate::api::error::require_perm(&svc, "settings.general")?;
     let updated = update_registration_fee_default(&svc.repo, input)
         .await
         .map_err(ApiError::from)?;

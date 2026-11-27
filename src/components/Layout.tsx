@@ -5,6 +5,7 @@ import { useAuth } from "../AuthContext";
 import { useTheme } from "../utils/theme";
 import { MoonIcon, SunIcon } from "./ThemeToggle";
 import AccessRestrictedModal from "./AccessRestrictedModal";
+import Dsf881GateMenu from "./Dsf881GateMenu";
 import { INVENTORY_ENABLED } from "../utils/inventory";
 
 interface LayoutProps {
@@ -25,7 +26,7 @@ export default function Layout({
   const [unreadCount, setUnreadCount] = useState<number>(0);
   const [stockWaiting, setStockWaiting] = useState<number>(0);
   const [paymentsWaiting, setPaymentsWaiting] = useState<number>(0);
-  const { terminalSelected, terminalActive, terminalConnected, loading: deviceLoading } =
+  const { terminalSelected, terminalActive, terminalConnected, isDsf881, loading: deviceLoading } =
     useActiveAccessDevice();
   const [unlocking, setUnlocking] = useState(false);
   const [doorMessage, setDoorMessage] = useState<string | null>(null);
@@ -469,6 +470,15 @@ export default function Layout({
                 <DoorIcon opening={unlocking} />
                 {doorMessage ?? (unlocking ? "Opening..." : "Open Gate")}
               </button>
+            )}
+            {/* Several DS-F881 doors: the button opens the default one, this picks any. */}
+            {terminalSelected && isDsf881 && currentUser && (
+              <Dsf881GateMenu
+                onResult={(message) => {
+                  setDoorMessage(message);
+                  window.setTimeout(() => setDoorMessage(null), 4000);
+                }}
+              />
             )}
             <HeaderIconButton
               title={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}

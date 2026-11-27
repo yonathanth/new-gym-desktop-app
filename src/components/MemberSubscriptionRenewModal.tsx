@@ -41,9 +41,9 @@ export default function MemberSubscriptionRenewModal({
   // restarts on a particular day.
   const [startInput, setStartInput] = useState<string>("");
   const [appliedDiscount, setAppliedDiscount] = useState<CalculateDiscountResult | null>(null);
-  // Moving the start off its default is an admin or supervisor's call, with a reason.
+  // Moving the start off its default needs the start-date permission, and a reason.
   const { can } = useAuth();
-  const canManageStaff = can("members.override");
+  const canChangeStart = can("members.start_date.change");
   const [defaultStartInput, setDefaultStartInput] = useState<string>("");
   const [overrideReason, setOverrideReason] = useState<string>("");
 
@@ -280,7 +280,7 @@ export default function MemberSubscriptionRenewModal({
                 type="text"
                 className="input"
                 value={startInput}
-                disabled={!canManageStaff}
+                disabled={!canChangeStart}
                 onChange={(e) => setStartInput(e.target.value)}
                 placeholder={mode === "et" ? "DD/MM/YYYY" : "YYYY-MM-DD"}
                 style={{ width: "100%", fontSize: 13 }}
@@ -309,7 +309,7 @@ export default function MemberSubscriptionRenewModal({
             {restartsAfterLapse
               ? "Starts after the current end, so this begins a new period."
               : "Extends the current period from this date."}
-            {!canManageStaff && " Your account can't choose a different start."}
+            {!canChangeStart && " Your account can't choose a different start."}
           </div>
           {startMoved && (
             <div>

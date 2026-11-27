@@ -102,9 +102,10 @@ export default function SettingsPage({ initialTab }: { initialTab?: SettingsTab 
   const { mode, setMode, loading: calendarLoading } = useCalendar();
   const { currentUser, isManager, can, setCurrentUser } = useAuth();
   const canManageStaff = can("users.manage");
+  const canGeneral = can("settings.general");
 
   // Active Tab
-  const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab || "general");
+  const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab || (canGeneral ? "general" : "account"));
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<boolean>(false);
@@ -171,9 +172,9 @@ export default function SettingsPage({ initialTab }: { initialTab?: SettingsTab 
   }, [activeTab, currentUser, canManageStaff, loadUsers]);
 
   // Tabs follow the permissions their changes need; the backend refuses the changes
-  // themselves too. General and Account stay for everyone (Account holds your own PIN).
+  // themselves too. Account stays for everyone (it holds your own PIN).
   const tabs: TabItem[] = [
-    { id: "general", label: "General" },
+    canGeneral ? { id: "general", label: "General" } : null,
     can("finance.settings") || can("finance.reset") ? { id: "finance", label: "Finance" } : null,
     can("settings.manage") ? { id: "sms", label: "SMS & Messaging" } : null,
     can("settings.sync") ? { id: "sync", label: "Cloud Sync" } : null,
@@ -184,7 +185,7 @@ export default function SettingsPage({ initialTab }: { initialTab?: SettingsTab 
   ].filter((t): t is TabItem => t !== null);
 
   useEffect(() => {
-    if (!tabs.some((t) => t.id === activeTab)) setActiveTab("general");
+    if (!tabs.some((t) => t.id === activeTab)) setActiveTab(tabs[0]?.id ?? "account");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTab, tabs.length]);
 
@@ -413,7 +414,7 @@ export default function SettingsPage({ initialTab }: { initialTab?: SettingsTab 
       {/* Tab Content Panes */}
       <div style={{ flex: 1, minHeight: 0 }}>
         {/* 1. GENERAL TAB */}
-        {activeTab === "general" && (
+        {activeTab === "general" && canGeneral && (
           <div style={{ display: "grid", gap: 18 }}>
             {/* Calendar System */}
             <div
@@ -435,9 +436,13 @@ export default function SettingsPage({ initialTab }: { initialTab?: SettingsTab 
                 <div style={{ display: "flex", gap: 6, background: "var(--c-0c0c0e)", padding: 4, borderRadius: 8, border: "1px solid var(--c-27272e)" }}>
                   <button
                     className={`button ${mode === "gc" ? "" : "ghost"}`}
-                    onClick={() => {
-                      setMode("gc");
-                      showToast("Calendar switched to Gregorian (GC)");
+                    onClick={async () => {
+                      try {
+                        await setMode("gc");
+                        showToast("Calendar switched to Gregorian (GC)");
+                      } catch (e: any) {
+                        setError(e?.message || "Could not change the calendar");
+                      }
                     }}
                     disabled={calendarLoading}
                     style={{
@@ -451,9 +456,13 @@ export default function SettingsPage({ initialTab }: { initialTab?: SettingsTab 
                   </button>
                   <button
                     className={`button ${mode === "et" ? "" : "ghost"}`}
-                    onClick={() => {
-                      setMode("et");
-                      showToast("Calendar switched to Ethiopian (EC)");
+                    onClick={async () => {
+                      try {
+                        await setMode("et");
+                        showToast("Calendar switched to Ethiopian (EC)");
+                      } catch (e: any) {
+                        setError(e?.message || "Could not change the calendar");
+                      }
                     }}
                     disabled={calendarLoading}
                     style={{
@@ -877,7 +886,7 @@ export default function SettingsPage({ initialTab }: { initialTab?: SettingsTab 
               </div>
             </div>
 
-            {canManageStaff && (
+            {canGeneral && (
               <SettingToggleCard
                 title="Show plan colors on attendance"
                 description="Live attendance and check-in mark each member with their plan's color, so staff can tell plans apart at a glance. Colors are optional and set when creating or editing a plan; add-ons always show in their own colors."

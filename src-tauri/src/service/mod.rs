@@ -106,6 +106,7 @@ pub mod notification;
 pub mod permissions;
 pub mod price_history;
 pub mod sms_outreach;
+pub mod sms_prospects;
 pub mod pin;
 pub mod potential_customer;
 pub mod reports;
@@ -137,6 +138,10 @@ pub mod device_protocol;
 pub mod device_sync;
 pub mod device_relink;
 pub mod device_push;
+pub mod dsf881;
+pub mod dsf881_terminals;
+pub mod dsf881_sync;
+pub mod dsf881_audit;
 pub mod payroll;
 pub mod online_payment;
 

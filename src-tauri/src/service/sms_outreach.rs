@@ -348,11 +348,15 @@ pub async fn run_due(repo: &RepositoryContext) -> Result<(), SmsError> {
     Ok(())
 }
 
-/// Checks every few minutes while the app is open.
+/// Checks every few minutes while the app is open; automatic prospect messages
+/// (`sms_prospects`) are checked on the same beat.
 pub async fn run_scheduler_loop(repo: RepositoryContext) {
     loop {
         if let Err(e) = run_due(&repo).await {
             log::error!("[SMS] Absent/inactive messages failed: {}", e);
+        }
+        if let Err(e) = crate::service::sms_prospects::run_due(&repo).await {
+            log::error!("[SMS] Prospect messages failed: {}", e);
         }
         tokio::time::sleep(std::time::Duration::from_secs(CHECK_EVERY_SECS)).await;
     }

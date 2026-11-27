@@ -54,7 +54,9 @@ pub const CATALOG: &[PermissionDef] = &[
     p("members.status", "Members", "approve", "Activate, deactivate and reactivate members", true, true),
     p("members.stats.view", "Members", "view", "Member totals (total, active, inactive, frozen)", false, false),
     p("members.payments.view", "Members", "view", "A member's payment history", true, false),
-    p("members.override", "Members", "approve", "Change plan, start date or visits; cancel renewals; correct dates", true, true),
+    p("members.override", "Members", "approve", "Change visit counts and add-on prices; cancel renewals paid ahead", true, true),
+    p("members.plan.change", "Members", "approve", "Change a member's plan", true, false),
+    p("members.start_date.change", "Members", "approve", "Change start dates by hand (memberships and add-ons, date corrections)", true, false),
     p("members.delete", "Members", "delete", "Delete members", false, false),
     // Services
     p("services.view", "Services", "view", "See plans, add-ons, drop-in types and discounts", true, true),
@@ -64,7 +66,13 @@ pub const CATALOG: &[PermissionDef] = &[
     p("dropins.record", "Services", "create", "Record drop-in visits", true, true),
     p("services.sponsored.assign", "Services", "approve", "Put people on sponsored plans, add-ons and drop-ins", false, false),
     // Groups
-    p("groups.manage", "Groups", "manage", "Create, renew and change groups", true, false),
+    p("groups.create", "Groups", "create", "Create groups", true, false),
+    p("groups.activate", "Groups", "approve", "Activate groups registered pending", true, false),
+    p("groups.renew", "Groups", "create", "Renew groups", true, true),
+    p("groups.edit", "Groups", "edit", "Rename groups and edit their notes", true, false),
+    p("groups.remove_member", "Groups", "edit", "Take people out of a group", true, false),
+    p("groups.add_member", "Groups", "edit", "Add people to a group with room, without charging (to correct a mistake)", true, false),
+    p("groups.assign", "Groups", "approve", "Group people who already paid (when switched on in Settings)", true, false),
     // Prospects
     p("prospects.delete", "Prospects", "delete", "Delete prospects", true, false),
     // Finance
@@ -100,10 +108,44 @@ pub const CATALOG: &[PermissionDef] = &[
     p("sms.bulk", "SMS", "create", "Bulk, personalised and outreach SMS", true, false),
     p("sms.history.view", "SMS", "view", "SMS history", true, false),
     // Settings
-    p("settings.manage", "Settings", "manage", "Gym settings, fees, SMS settings, health metrics, freeze rules", false, false),
+    p("settings.general", "Settings", "manage", "General tab: calendar, attendance sessions, add-ons, default fees, member form fields", false, false),
+    p("settings.manage", "Settings", "manage", "Gym name, SMS settings, health metrics, freeze rules", false, false),
     admin("settings.sync", "Settings", "manage", "Sync and website connection"),
     admin("audit.view", "Settings", "view", "Audit log"),
 ];
+
+/// Keys that were split into finer ones. A person's grant or deny on the old key
+/// still applies to each new key they have no row of their own for, so the split
+/// neither widens nor narrows what an admin had already set. `members.override` is
+/// still a key of its own; `groups.manage` is no longer offered.
+pub const SPLITS: &[(&str, &[&str])] = &[
+    ("members.override", &["members.plan.change", "members.start_date.change"]),
+    (
+        "groups.manage",
+        &["groups.create", "groups.activate", "groups.renew", "groups.edit", "groups.remove_member", "groups.assign"],
+    ),
+    ("settings.manage", &["settings.general"]),
+];
+
+/// The old key a split key takes its default exception from, if any.
+pub fn split_from(key: &str) -> Option<&'static str> {
+    SPLITS.iter().find(|(_, news)| news.contains(&key)).map(|(old, _)| *old)
+}
+
+/// Exceptions carried over from an old key to the split keys with no row of their own.
+pub fn inherited(overrides: &[(String, String)]) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for (old, news) in SPLITS {
+        if let Some((_, effect)) = overrides.iter().find(|(k, _)| k == old) {
+            for new in *news {
+                if !overrides.iter().any(|(k, _)| k == new) {
+                    out.push((new.to_string(), effect.clone()));
+                }
+            }
+        }
+    }
+    out
+}
 
 pub fn find(key: &str) -> Option<&'static PermissionDef> {
     CATALOG.iter().find(|d| d.key == key)
@@ -123,13 +165,15 @@ pub fn role_defaults(role: &str) -> HashSet<String> {
     }
 }
 
-/// Role defaults plus grants, minus denies. Unknown and admin-only keys are ignored.
+/// Role defaults plus grants, minus denies, including those carried over from a split
+/// key (see `SPLITS`). Unknown and admin-only keys are ignored.
 pub fn effective(role: &str, overrides: &[(String, String)]) -> HashSet<String> {
     if matches!(role, "admin" | "root") {
         return all();
     }
     let mut set = role_defaults(role);
-    for (key, effect) in overrides {
+    let carried = inherited(overrides);
+    for (key, effect) in overrides.iter().chain(carried.iter()) {
         match find(key) {
             Some(def) if !def.admin_only => match effect.as_str() {
                 "grant" => {
@@ -264,6 +308,60 @@ mod tests {
             assert!(!staff.contains(key), "{} is not the desk's business by default", key);
             assert!(sup.contains(key));
         }
+    }
+
+    #[test]
+    fn plan_start_date_and_group_defaults() {
+        let staff = role_defaults("staff");
+        let sup = role_defaults("supervisor");
+        for key in ["members.plan.change", "members.start_date.change"] {
+            assert!(!staff.contains(key), "{} is off for the desk by default", key);
+            assert!(sup.contains(key));
+        }
+        assert!(staff.contains("groups.renew"), "the desk can renew groups by default");
+        for key in ["groups.create", "groups.activate", "groups.edit", "groups.remove_member", "groups.assign"] {
+            assert!(!staff.contains(key), "{} is off for the desk by default", key);
+            assert!(sup.contains(key));
+        }
+        // Every split key exists in the catalog.
+        for (_, news) in SPLITS {
+            for k in *news {
+                assert!(find(k).is_some(), "{} is in the catalog", k);
+            }
+        }
+    }
+
+    #[test]
+    fn exceptions_on_a_split_key_carry_over() {
+        // A supervisor denied the old override loses the keys split out of it...
+        let set = effective("supervisor", &[o("members.override", "deny")]);
+        assert!(!set.contains("members.plan.change"));
+        assert!(!set.contains("members.start_date.change"));
+        // ...unless they have a row of their own.
+        let set = effective(
+            "supervisor",
+            &[o("members.override", "deny"), o("members.plan.change", "grant")],
+        );
+        assert!(set.contains("members.plan.change"));
+        assert!(!set.contains("members.start_date.change"));
+        // A desk account granted the old group key keeps every group action.
+        let set = effective("staff", &[o("groups.manage", "grant")]);
+        for k in ["groups.create", "groups.activate", "groups.renew", "groups.edit", "groups.remove_member", "groups.assign"] {
+            assert!(set.contains(k), "{} carried over", k);
+        }
+        // And a supervisor denied it loses them, renewing included.
+        let set = effective("supervisor", &[o("groups.manage", "deny")]);
+        assert!(!set.contains("groups.renew") && !set.contains("groups.create"));
+        // Someone already allowed into settings keeps the General tab.
+        let set = effective("staff", &[o("settings.manage", "grant")]);
+        assert!(set.contains("settings.general"));
+    }
+
+    #[test]
+    fn general_settings_are_off_for_supervisors_and_staff() {
+        assert!(!role_defaults("staff").contains("settings.general"));
+        assert!(!role_defaults("supervisor").contains("settings.general"));
+        assert!(role_defaults("admin").contains("settings.general"));
     }
 
     #[test]

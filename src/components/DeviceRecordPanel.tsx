@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { deviceSubjectSnapshot, type DeviceSubjectSnapshot } from "../api/tauri";
-import { accessMethodLabel } from "../utils/accessDevice";
+import { accessMethodLabel, useActiveAccessDevice } from "../utils/accessDevice";
 
 const LABEL: React.CSSProperties = { fontSize: 11, color: "var(--c-94a3b8)" };
 const VALUE: React.CSSProperties = { fontSize: 13, color: "var(--c-f1f5f9)", fontWeight: 600 };
@@ -46,7 +46,7 @@ function timeAgo(iso: string | null | undefined): string | null {
  * and when they do not this is where it becomes visible — otherwise verifying an
  * expiry means walking to the terminal and reading its screen.
  */
-export default function DeviceRecordPanel({
+function SenseFaceRecordPanel({
   subjectType,
   subjectId,
 }: {
@@ -229,4 +229,15 @@ export default function DeviceRecordPanel({
       )}
     </div>
   );
+}
+
+/**
+ * The SenseFace keeps one record per person on one terminal, shown here. On DS-F881
+ * terminals the access manager already lists each terminal's record, so nothing is
+ * repeated.
+ */
+export default function DeviceRecordPanel(props: { subjectType: "member" | "staff"; subjectId: number }) {
+  const { isDsf881, loading } = useActiveAccessDevice();
+  if (loading || isDsf881) return null;
+  return <SenseFaceRecordPanel {...props} />;
 }

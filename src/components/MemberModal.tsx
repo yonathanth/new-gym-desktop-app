@@ -1,3 +1,4 @@
+import ServicePicker from "./ServicePicker";
 import { useEffect, useMemo, useState } from "react";
 import { useSponsored } from "../hooks/useSponsored";
 import { listen } from "@tauri-apps/api/event";
@@ -118,10 +119,14 @@ export default function MemberModal({
     useState(false);
   const { terminalSelected } = useActiveAccessDevice();
   // The plan, start date and visit count decide how many days a member has paid for;
-  // only an admin or supervisor may change them on an existing member.
+  // on an existing member each needs its own permission.
   const { can } = useAuth();
-  const canManageStaff = can("members.override");
-  const lockPeriod = !!initial && !canManageStaff;
+  const lockPlan = !!initial && !can("members.plan.change");
+  const lockStart = !!initial && !can("members.start_date.change");
+  const lockVisits = !!initial && !can("members.override");
+  const lockedParts = [lockPlan && "plan", lockStart && "start date", lockVisits && "visit count"].filter(
+    Boolean
+  ) as string[];
   // Registration happens first, enrolment second. The device user record needs the
   // member id, and credentials are then registered one at a time under the
   // operator's control rather than queued up in advance.
@@ -1507,24 +1512,15 @@ export default function MemberModal({
 
         <div style={{ marginTop: 10 }}>
           <label className="label">Service Package</label>
-          <select
-            className="select"
+          <ServicePicker
+            services={services}
             value={serviceId}
-            disabled={lockPeriod}
-            onChange={(e) =>
-              setServiceId(
-                e.target.value === "" ? "" : Number(e.target.value)
-              )
-            }
-            style={{ width: "100%", background: "var(--c-0c0c0e)", borderColor: "var(--c-27272e)" }}
-          >
-            <option value="">Select service</option>
-            {services.map((s) => (
-              <option key={s.id} value={s.id} disabled={sponsoredBlocked("service", s.id) && s.id !== initial?.service_id}>
-                {s.name}{isSponsored("service", s.id) ? " · ★ Sponsored" : ""}
-              </option>
-            ))}
-          </select>
+            disabled={lockPlan}
+            onChange={(id) => setServiceId(id ?? "")}
+            emptyLabel="Select service"
+            isDisabled={(s) => sponsoredBlocked("service", s.id) && s.id !== initial?.service_id}
+            badge={(s) => (isSponsored("service", s.id) ? "★ Sponsored" : null)}
+          />
           {!initial && hasGroupPlans && (
             <div style={{ fontSize: 11.5, color: "var(--c-94a3b8)", marginTop: 4 }}>
               Group plans are registered from the Groups page.
@@ -2135,7 +2131,7 @@ export default function MemberModal({
                 type="number"
                 min={0}
                 value={usageCount}
-                disabled={lockPeriod}
+                disabled={lockVisits}
                 onChange={(e) => setUsageCount(e.target.value)}
                 style={{ background: "var(--c-0c0c0e)", borderColor: "var(--c-27272e)" }}
               />
@@ -2149,7 +2145,7 @@ export default function MemberModal({
                 className="input"
                 type={mode === "gc" ? "date" : "text"}
                 value={subscriptionStart}
-                disabled={lockPeriod}
+                disabled={lockStart}
                 onChange={(e) => setSubscriptionStart(e.target.value)}
                 placeholder={
                   mode === "gc" ? "yyyy-MM-dd" : "2017-05-15 (Ethiopian)"
@@ -2157,13 +2153,13 @@ export default function MemberModal({
                 style={{ background: "var(--c-0c0c0e)", borderColor: "var(--c-27272e)" }}
               />
             </div>
-            {lockPeriod && (
+            {lockedParts.length > 0 && (
               <div style={{ fontSize: 11.5, color: "var(--c-94a3b8)", marginTop: 6, lineHeight: 1.6 }}>
-                Your account can't change the plan, start date or visit count. To
+                Your account can't change the {lockedParts.join(" or ")}. To
                 extend a membership, use Renew early from the members list.
               </div>
             )}
-            {periodEdited && !lockPeriod && (
+            {periodEdited && (
               <div style={{ marginTop: 10 }}>
                 <label className="label">Reason for changing the plan, start or visits *</label>
                 <input

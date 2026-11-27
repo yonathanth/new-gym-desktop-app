@@ -1,3 +1,4 @@
+import ServicePicker from "./ServicePicker";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type {
   TransactionDto,
@@ -428,14 +429,12 @@ export default function TransactionModal({
               <div style={{ display: "grid", gap: 12, padding: 12, background: UI.surfaceDeep, border: `1px solid ${UI.border}`, borderRadius: 8 }}>
                 <div>
                   <label style={label}>Plan paid for (optional)</label>
-                  <select className="select" value={serviceId} onChange={(e) => setServiceId(e.target.value === "" ? "" : Number(e.target.value))}>
-                    <option value="">Not a plan payment</option>
-                    {services.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.name} — {Number(s.price).toLocaleString()} ETB
-                      </option>
-                    ))}
-                  </select>
+                  <ServicePicker
+                    services={services}
+                    value={serviceId}
+                    onChange={(id) => setServiceId(id ?? "")}
+                    emptyLabel="Not a plan payment"
+                  />
                   {plan && <div style={{ fontSize: 11.5, color: UI.faint, marginTop: 4 }}>Amount and period filled from the plan; change them if needed.</div>}
                 </div>
                 {plan && (

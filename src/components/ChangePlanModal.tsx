@@ -1,3 +1,4 @@
+import ServicePicker from "./ServicePicker";
 import { useEffect, useMemo, useState } from "react";
 import { useSponsored } from "../hooks/useSponsored";
 import {
@@ -157,22 +158,16 @@ export default function ChangePlanModal({ memberId, onClose, onDone }: Props) {
 
         <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
           <label className="label">New plan</label>
-          <select
-            className="select"
-            value={serviceId ?? ""}
-            onChange={(e) => {
+          <ServicePicker
+            services={services}
+            value={serviceId}
+            onChange={(id) => {
               setDiscount(null);
-              setServiceId(e.target.value === "" ? null : Number(e.target.value));
+              setServiceId(id);
             }}
-            style={field}
-          >
-            <option value="">Select a plan</option>
-            {services.map((s) => (
-              <option key={s.id} value={s.id} disabled={sponsoredBlocked("service", s.id)}>
-                {s.name} · {s.period} days · {Number(s.price).toLocaleString()} ETB{isSponsored("service", s.id) ? " · ★ Sponsored" : ""}
-              </option>
-            ))}
-          </select>
+            isDisabled={(s) => sponsoredBlocked("service", s.id)}
+            badge={(s) => (isSponsored("service", s.id) ? "★ Sponsored" : null)}
+          />
 
           {quoting && <div style={note}>Working it out…</div>}
 

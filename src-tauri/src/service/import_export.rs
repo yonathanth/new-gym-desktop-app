@@ -329,7 +329,7 @@ async fn import_v1(repo_ctx: &RepositoryContext, bundle: ExportBundleV1) -> Resu
     // Insert services preserving IDs (safe because we require empty DB)
     for svc in bundle.services {
         sqlx::query(
-            "INSERT INTO service (id, name, period, price, category, color, description, max_usage_count, usage_type, status, group_size, group_pricing) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            "INSERT INTO service (id, name, period, price, category, color, description, max_usage_count, usage_type, status, group_size, group_pricing, group_open_ended) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
         )
         .bind(svc.id)
         .bind(&svc.name)
@@ -343,6 +343,7 @@ async fn import_v1(repo_ctx: &RepositoryContext, bundle: ExportBundleV1) -> Resu
         .bind(&svc.status)
         .bind(svc.group_size)
         .bind(&svc.group_pricing)
+        .bind(svc.group_open_ended)
         .execute(&mut *tx)
         .await?;
     }

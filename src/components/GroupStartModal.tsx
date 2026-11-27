@@ -1,7 +1,10 @@
+import ServicePicker from "./ServicePicker";
 import { useEffect, useMemo, useState } from "react";
 import { useSponsored } from "../hooks/useSponsored";
 import {
   isGroupPlan,
+  groupSizeFits,
+  groupSizeLabel,
   memberGroupActivate,
   memberGroupAssignExisting,
   memberGroupCreate,
@@ -43,7 +46,7 @@ interface Props {
 
 /** Someone taking a place in the group: already on file, or registered now. */
 type Slot =
-  | { kind: "existing"; id: number; name: string; phone: string; status: string }
+  | { kind: "existing"; id: number; name: string; phone: string; status: string; ends?: string }
   | { kind: "new"; key: number; name: string; phone: string };
 
 const INPUT: React.CSSProperties = { background: "var(--c-0c0c0e)", borderColor: "var(--c-27272e)" };
@@ -89,7 +92,13 @@ export default function GroupStartModal({ mode, group, onClose, onDone }: Props)
   // Who may be picked: starting a period needs people with no running subscription;
   // grouping people already registered may include those still active.
   const eligible =
-    mode === "assign" ? ["pending", "inactive", "active"] : mode === "activate" ? ["pending"] : ["pending", "inactive"];
+    mode === "assign"
+      ? ["pending", "inactive", "active"]
+      : mode === "activate"
+        ? ["pending"]
+        : mode === "renew"
+          ? ["pending", "inactive", "active", "frozen"]
+          : ["pending", "inactive"];
   // As on the member form: unticked registers everyone pending.
   // Sponsored offerings are marked; only those allowed can pick one (the backend checks too).
   const { isSponsored, blocked: sponsoredBlocked } = useSponsored();
@@ -152,6 +161,7 @@ export default function GroupStartModal({ mode, group, onClose, onDone }: Props)
           name: m.full_name,
           phone: m.phone_number,
           status: m.status,
+          ends: m.subscription_end_date,
         }))
       );
     }
@@ -178,9 +188,15 @@ export default function GroupStartModal({ mode, group, onClose, onDone }: Props)
   }, [search]);
 
   const plan = plans.find((p) => p.id === planId) ?? null;
+  // `size` is the exact count, or the minimum on an "N or more" plan.
   const size = plan?.group_size ?? 0;
-  const perPerson = plan?.group_pricing === "per_person";
-  const gross = plan ? (perPerson ? Number(plan.price) * size : Number(plan.price)) : 0;
+  const openEnded = !!plan?.group_open_ended;
+  const maxPeople = openEnded ? 50 : size;
+  const sizeFits = plan ? groupSizeFits(plan, slots.length) : false;
+  // Who is charged for: everyone added on an "N or more" plan, else the plan's size.
+  const headCount = openEnded ? slots.length : size;
+  const perPerson = plan?.group_pricing === "per_person" || openEnded;
+  const gross = plan ? (perPerson ? Number(plan.price) * headCount : Number(plan.price)) : 0;
   const discountOff = discount?.is_valid ? Math.min(discount.discount_amount, gross) : 0;
   const charge = Math.max(0, gross - discountOff);
   const newCount = slots.filter((s) => s.kind === "new").length;
@@ -190,10 +206,10 @@ export default function GroupStartModal({ mode, group, onClose, onDone }: Props)
       ? fee * newCount
       : 0;
 
-  // A discount priced against another plan's charge no longer applies.
+  // A discount priced against another plan's charge, or another head count, no longer applies.
   useEffect(() => {
     setDiscount(null);
-  }, [planId]);
+  }, [planId, headCount]);
 
   // Registering starts with a new-person row for every place in the group; picking an
   // existing member fills one of them instead. Rows already typed in are kept.
@@ -252,7 +268,12 @@ export default function GroupStartModal({ mode, group, onClose, onDone }: Props)
     setError(null);
     if (!plan) return setError("Choose a group plan");
     if ((mode === "create" || mode === "assign") && !name.trim()) return setError("Give the group a name");
-    if (slots.length !== size) return setError(`'${plan.name}' is for exactly ${size} people; ${slots.length} added`);
+    if (!sizeFits)
+      return setError(
+        openEnded
+          ? `'${plan.name}' is for ${size} or more people (up to 50); ${slots.length} added`
+          : `'${plan.name}' is for exactly ${size} people; ${slots.length} added`
+      );
     let n = 0;
     for (const s of slots) {
       if (s.kind !== "new") continue;
@@ -346,7 +367,7 @@ export default function GroupStartModal({ mode, group, onClose, onDone }: Props)
       : mode === "activate"
         ? "Everyone starts on the same day. Anyone left out leaves the group."
         : mode === "renew"
-          ? "Everyone renewing must be pending or inactive. Anyone left out leaves the group."
+          ? "Pending and expired members start on the date below. Active and frozen members start when their current period ends. Anyone left out leaves the group."
           : "For people who registered before group plans. Their dates move to the start date below and no payment is recorded.";
 
   const dropped =
@@ -459,20 +480,18 @@ export default function GroupStartModal({ mode, group, onClose, onDone }: Props)
           <div style={{ display: "grid", gridTemplateColumns: "2fr 1fr", gap: 12 }}>
             <div>
               <label className="label">Group plan</label>
-              <select
-                className="select"
+              <ServicePicker
+                services={plans}
                 value={planId}
-                onChange={(e) => setPlanId(e.target.value === "" ? "" : Number(e.target.value))}
-                style={{ width: "100%", ...INPUT }}
-              >
-                {plans.map((p) => (
-                  <option key={p.id} value={p.id} disabled={sponsoredBlocked("service", p.id)}>
-                    {p.name} · {p.group_size} people · {money(Number(p.price))}
-                    {p.group_pricing === "per_person" ? " each" : " total"}
-                    {isSponsored("service", p.id) ? " · ★ Sponsored" : ""}
-                  </option>
-                ))}
-              </select>
+                onChange={(id) => setPlanId(id ?? "")}
+                isDisabled={(p) => sponsoredBlocked("service", p.id)}
+                badge={(p) => (isSponsored("service", p.id) ? "★ Sponsored" : null)}
+                detail={(p) =>
+                  `${groupSizeLabel(p)} · ${p.period} days · ${money(Number(p.price))}${
+                    p.group_pricing === "per_person" || p.group_open_ended ? " each" : " total"
+                  }`
+                }
+              />
             </div>
             <div>
               <label className="label">Start date</label>
@@ -491,8 +510,8 @@ export default function GroupStartModal({ mode, group, onClose, onDone }: Props)
               <label className="label" style={{ marginBottom: 0 }}>
                 People
               </label>
-              <span style={{ fontSize: 12, color: slots.length === size ? UI.green : UI.muted }}>
-                {slots.length} of {size}
+              <span style={{ fontSize: 12, color: sizeFits ? UI.green : UI.muted }}>
+                {openEnded ? `${slots.length} (at least ${size})` : `${slots.length} of ${size}`}
               </span>
             </div>
             <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 6 }}>
@@ -523,6 +542,18 @@ export default function GroupStartModal({ mode, group, onClose, onDone }: Props)
                     >
                       {s.status}
                     </span>
+                    {mode === "renew" && (s.status === "active" || s.status === "frozen") && (
+                      <span
+                        style={{ fontSize: 11, color: UI.green, whiteSpace: "nowrap" }}
+                        title="Their current period runs to the end; the group renewal starts after it, as a renewal paid ahead."
+                      >
+                        {s.status === "frozen"
+                          ? "Starts after freeze & period end"
+                          : s.ends
+                            ? `Starts ${formatDate(s.ends, calendar)}`
+                            : "Starts when current ends"}
+                      </span>
+                    )}
                     <button type="button" className="button ghost" onClick={() => removeSlot(i)} style={{ fontSize: 12, padding: "2px 8px" }}>
                       Remove
                     </button>
@@ -560,7 +591,7 @@ export default function GroupStartModal({ mode, group, onClose, onDone }: Props)
               )}
             </div>
 
-            {(slots.length < size || slots.some(isBlank)) && (
+            {(slots.length < maxPeople || slots.some(isBlank)) && (
               <div style={{ marginTop: 8, display: "flex", flexDirection: "column", gap: 6 }}>
                 <div style={{ display: "flex", gap: 8 }}>
                   <input
@@ -572,11 +603,13 @@ export default function GroupStartModal({ mode, group, onClose, onDone }: Props)
                         ? "Find a member by name, phone or ID"
                         : mode === "activate"
                           ? "Find a pending member"
-                          : "Find a pending or inactive member"
+                          : mode === "renew"
+                            ? "Find a member to add"
+                            : "Find a pending or inactive member"
                     }
                     style={{ flex: 1, ...INPUT }}
                   />
-                  {mode === "create" && slots.length < size && (
+                  {mode === "create" && slots.length < maxPeople && (
                     <button type="button" className="button ghost" onClick={addNew} style={{ fontSize: 12, padding: "6px 12px", whiteSpace: "nowrap" }}>
                       + New person
                     </button>
@@ -735,7 +768,7 @@ export default function GroupStartModal({ mode, group, onClose, onDone }: Props)
               >
                 <div style={{ display: "flex", justifyContent: "space-between" }}>
                   <span>
-                    {perPerson ? `${money(Number(plan.price))} × ${size} people` : "Group price"}
+                    {perPerson ? `${money(Number(plan.price))} × ${headCount} people` : "Group price"}
                   </span>
                   <span>{money(gross)}</span>
                 </div>
@@ -757,7 +790,7 @@ export default function GroupStartModal({ mode, group, onClose, onDone }: Props)
                 </div>
                 <div style={{ fontSize: 12, color: UI.muted }}>
                   {perPerson
-                    ? `Recorded as ${size} payments, one for each person.`
+                    ? `Recorded as ${headCount} payments, one for each person.`
                     : "Recorded as one payment for the group."}
                 </div>
               </div>

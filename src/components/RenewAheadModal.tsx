@@ -1,3 +1,4 @@
+import ServicePicker from "./ServicePicker";
 import { useEffect, useMemo, useState } from "react";
 import { useSponsored } from "../hooks/useSponsored";
 import {
@@ -240,21 +241,17 @@ export default function RenewAheadModal({ memberId, groupName, onClose, onDone }
               </div>
             )}
             <label className="label">Plan for the next period</label>
-            <select
-              className="select"
-              value={serviceId ?? ""}
-              onChange={(e) => {
+            <ServicePicker
+              services={services}
+              value={serviceId}
+              onChange={(id) => {
+                if (id == null) return;
                 setDiscount(null);
-                setServiceId(Number(e.target.value));
+                setServiceId(id);
               }}
-              style={field}
-            >
-              {services.map((s) => (
-                <option key={s.id} value={s.id} disabled={sponsoredBlocked("service", s.id)}>
-                  {s.name} · {s.period} days · {Number(s.price).toLocaleString()} ETB{isSponsored("service", s.id) ? " · ★ Sponsored" : ""}
-                </option>
-              ))}
-            </select>
+              isDisabled={(s) => sponsoredBlocked("service", s.id)}
+              badge={(s) => (isSponsored("service", s.id) ? "★ Sponsored" : null)}
+            />
 
             {service && price > 0 && (
               <DiscountSelector

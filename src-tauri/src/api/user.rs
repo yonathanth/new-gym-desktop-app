@@ -322,12 +322,18 @@ async fn permissions_view(svc: &ServiceContext, user_id: i64) -> Result<UserPerm
         .map_err(|e| ApiError::Database(e.to_string()))?;
     let defaults = permissions::role_defaults(&user.role);
     let effective = permissions::effective(&user.role, &overrides);
+    // An exception carried over from a key that was split shows as that key's own.
+    let carried = permissions::inherited(&overrides);
     let rows = permissions::CATALOG
         .iter()
         .map(|d| UserPermissionRow {
             def: *d,
             role_default: defaults.contains(d.key),
-            override_effect: overrides.iter().find(|(k, _)| k == d.key).map(|(_, e)| e.clone()),
+            override_effect: overrides
+                .iter()
+                .chain(carried.iter())
+                .find(|(k, _)| k == d.key)
+                .map(|(_, e)| e.clone()),
             effective: effective.contains(d.key),
         })
         .collect();
@@ -376,6 +382,35 @@ pub async fn api_user_permissions_set(
     if list.is_empty() {
         return permissions_view(&svc, user_id).await;
     }
+
+    // Exceptions carried over from a split key (see `permissions::SPLITS`) are shown
+    // as the new key's own, so saving has to keep them that way:
+    // - a split key set back to "default" gets its role default written out, or the
+    //   old key's exception would carry over to it again;
+    // - changing the old key itself first pins what it was carrying to the split keys
+    //   left alone, so they don't change behind the admin's back.
+    let current = permissions::overrides_for(&svc.repo.pool, user_id)
+        .await
+        .map_err(|e| ApiError::Database(e.to_string()))?;
+    let carried = permissions::inherited(&current);
+    let defaults = permissions::role_defaults(&user.role);
+    for (key, effect) in list.iter_mut() {
+        if effect.is_none() && carried.iter().any(|(k, _)| k == key) {
+            *effect = Some(if defaults.contains(key.as_str()) { "grant" } else { "deny" }.to_string());
+        }
+    }
+    let touched_old: Vec<String> = list
+        .iter()
+        .filter(|(k, _)| permissions::SPLITS.iter().any(|(old, _)| old == k))
+        .map(|(k, _)| k.clone())
+        .collect();
+    for (key, effect) in &carried {
+        let from_touched = permissions::split_from(key).is_some_and(|old| touched_old.iter().any(|t| t == old));
+        if from_touched && !list.iter().any(|(k, _)| k == key) {
+            list.push((key.clone(), Some(effect.clone())));
+        }
+    }
+
     let by = svc.session().map(|s| s.user_id);
     permissions::set_overrides(&svc.repo.pool, user_id, &list, by)
         .await

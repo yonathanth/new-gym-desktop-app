@@ -1,3 +1,4 @@
+import ServicePicker from "../components/ServicePicker";
 import { useAuth } from "../AuthContext";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -61,7 +62,7 @@ export default function MembersPage() {
     canDetail ||
     (status === "pending" && can("members.status")) ||
     ((status === "active" || status === "frozen") && can("members.renew")) ||
-    (status === "active" && (can("members.override") || can("members.freeze") || can("members.status"))) ||
+    (status === "active" && (can("members.plan.change") || can("members.freeze") || can("members.status"))) ||
     (status === "frozen" && (can("members.freeze") || can("members.status"))) ||
     (status === "inactive" && can("members.status"));
   const { terminalSelected: terminalActive } = useActiveAccessDevice();
@@ -826,7 +827,7 @@ export default function MembersPage() {
 
                               {m.status === "active" && (
                                 <>
-                                  {can("members.override") && (
+                                  {can("members.plan.change") && (
                                     <MenuBtn
                                       onClick={() => {
                                         setChangePlanFor(m.id);
@@ -1213,21 +1214,17 @@ export default function MembersPage() {
             </div>
           )}
           <label className="label">Select Service Package</label>
-          <select
-            className="select"
-            value={showReactivate.serviceId ?? ""}
-            onChange={(e) => {
+          <ServicePicker
+            services={showReactivate.services}
+            value={showReactivate.serviceId ?? null}
+            onChange={(id) => {
+              if (id == null) return;
               setChargeDiscount(null);
-              setShowReactivate({ ...showReactivate, serviceId: Number(e.target.value) });
+              setShowReactivate({ ...showReactivate, serviceId: id });
             }}
-            style={{ background: "var(--c-0c0c0e)", borderColor: "var(--c-27272e)" }}
-          >
-            {showReactivate.services.map((s) => (
-              <option key={s.id} value={s.id} disabled={sponsoredBlocked("service", s.id)}>
-                {s.name}{isSponsored("service", s.id) ? " · ★ Sponsored" : ""}
-              </option>
-            ))}
-          </select>
+            isDisabled={(s) => sponsoredBlocked("service", s.id)}
+            badge={(s) => (isSponsored("service", s.id) ? "★ Sponsored" : null)}
+          />
 
           {(() => {
             const svc = showReactivate.services.find((s) => s.id === showReactivate.serviceId);

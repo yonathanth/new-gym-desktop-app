@@ -46,6 +46,7 @@ pub mod finance_cut;
 pub mod schedule;
 pub mod device;
 pub mod device_access;
+pub mod dsf881;
 pub mod people;
 pub mod freeze;
 pub mod member_group;

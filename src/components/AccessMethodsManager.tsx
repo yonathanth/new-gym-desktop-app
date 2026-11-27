@@ -9,6 +9,7 @@ import {
   type AccessMethodKind,
 } from "../api/tauri";
 import { generatePin, notifyCredentialsChanged, useActiveAccessDevice } from "../utils/accessDevice";
+import Dsf881AccessManager from "./Dsf881AccessManager";
 
 export const MAX_FINGERS = 3;
 
@@ -52,7 +53,7 @@ function errText(e: unknown, fallback: string): string {
  * shown before anything else can start, and the operator decides when they have
  * enough.
  */
-export default function AccessMethodsManager({
+function SenseFaceAccessMethodsManager({
   subjectType,
   subjectId,
   personName,
@@ -401,4 +402,19 @@ export default function AccessMethodsManager({
       </div>
     </div>
   );
+}
+
+/**
+ * Access methods for whichever networked terminal the gym runs. DS-F881 gyms hold the
+ * same people on several terminals, so they get a manager that shows each terminal.
+ */
+export default function AccessMethodsManager(props: {
+  subjectType: "member" | "staff";
+  subjectId: number;
+  personName?: string;
+  onChanged?: (enrolledCount: number) => void;
+}) {
+  const { isDsf881, loading } = useActiveAccessDevice();
+  if (loading) return <div style={{ fontSize: 12, color: "var(--c-94a3b8)" }}>Loading access methods...</div>;
+  return isDsf881 ? <Dsf881AccessManager {...props} /> : <SenseFaceAccessMethodsManager {...props} />;
 }

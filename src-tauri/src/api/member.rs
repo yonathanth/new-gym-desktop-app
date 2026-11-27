@@ -149,12 +149,22 @@ pub async fn api_member_update(
             crate::api::service::require_sponsored_assign(&svc, crate::service::sponsored::Kind::Plan, service_id).await?;
         }
         if period_changed {
-            if !svc.has_perm("members.override") {
-                return Err(ApiError::Unauthorized(
-                    "Your account can't change a member's plan, start date or visit count. \
-                     To extend a membership, use Renew early."
-                        .to_string(),
-                ));
+            // Each part of the period is its own permission.
+            let mut refused = Vec::new();
+            if input.service_id.is_some() && !svc.has_perm("members.plan.change") {
+                refused.push("plan");
+            }
+            if input.subscription_start_date.is_some() && !svc.has_perm("members.start_date.change") {
+                refused.push("start date");
+            }
+            if input.subscription_used_count.is_some() && !svc.has_perm("members.override") {
+                refused.push("visit count");
+            }
+            if !refused.is_empty() {
+                return Err(ApiError::Unauthorized(format!(
+                    "Your account can't change a member's {}. To extend a membership, use Renew early.",
+                    refused.join(" or ")
+                )));
             }
             let reason = input.change_reason.as_deref().map(str::trim).unwrap_or_default();
             if reason.is_empty() {
