@@ -129,10 +129,6 @@ pub fn user_upsert(
     format!("DATA UPDATE USERINFO {}", fields.join("\t"))
 }
 
-pub fn user_delete(pin: &str) -> String {
-    format!("DATA DELETE USERINFO PIN={}", pin)
-}
-
 // --- Security PUSH protocol v3.1.x (DeviceType=acc) ---
 //
 // Access-control firmware speaks a different dialect from the time-attendance
@@ -502,15 +498,6 @@ impl AccessMethod {
     }
 }
 
-/// Asks the terminal to report the users it actually holds.
-///
-/// One-way pushes cannot detect drift: a command lost while the device was rebooting
-/// leaves the two sides disagreeing forever, with nothing to notice. This is the
-/// read-back half that makes reconciliation authoritative.
-pub fn query_userinfo_all() -> String {
-    "DATA QUERY USERINFO".to_string()
-}
-
 /// Parses a USERINFO record the terminal reports back, into its field pairs.
 pub fn parse_userinfo_line(line: &str) -> Option<Vec<(String, String)>> {
     let line = line.trim();
@@ -527,15 +514,6 @@ pub fn parse_userinfo_line(line: &str) -> Option<Vec<(String, String)>> {
     } else {
         Some(fields)
     }
-}
-
-/// `ENROLL_BIO` carrying a base64 photo, so a face can be registered without the
-/// member standing at the terminal. Supported on firmware v4.8 and later.
-pub fn enroll_bio_photo(pin: &str, photo_base64: &str) -> String {
-    format!(
-        "ENROLL_BIO TYPE={}\tNO=0\tPIN={}\tRETRY=1\tOVERWRITE=1\tMODE=0\tBIOPHOTO={}",
-        BIO_TYPE_VISIBLE_FACE, pin, photo_base64
-    )
 }
 
 /// `CONTROL DEVICE` output control, as `AA BB CC DD` hex pairs:
@@ -641,10 +619,6 @@ pub fn parse_pin_field(line: &str) -> Option<String> {
 
 fn yyyymmdd(dt: DateTime<Utc>) -> String {
     format!("{:04}{:02}{:02}", dt.year(), dt.month(), dt.day())
-}
-
-fn zk_datetime(dt: DateTime<Utc>) -> String {
-    dt.format("%Y-%m-%d %H:%M:%S").to_string()
 }
 
 /// Tabs and newlines are field and record separators on the wire, so a name

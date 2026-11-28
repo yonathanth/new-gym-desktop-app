@@ -22,9 +22,6 @@ pub struct FreezeRule {
 }
 
 impl FreezeRule {
-    pub fn is_set(&self) -> bool {
-        self.min_days.is_some() || self.max_days.is_some() || self.max_count.is_some()
-    }
 }
 
 #[derive(Debug, Serialize)]

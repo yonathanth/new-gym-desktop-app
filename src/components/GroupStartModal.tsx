@@ -216,7 +216,7 @@ export default function GroupStartModal({ mode, group, onClose, onDone }: Props)
   useEffect(() => {
     if (mode !== "create" || size <= 0) return;
     setSlots((prev) => {
-      let next = [...prev];
+      const next = [...prev];
       let key = nextKey;
       while (next.length < size) next.push(blankSlot(key++));
       for (let i = next.length - 1; i >= 0 && next.length > size; i--) {

@@ -129,13 +129,6 @@ pub async fn count_services_by_category(
     .await
 }
 
-pub async fn count_services_total(pool: &SqlitePool) -> Result<i64, sqlx::Error> {
-    let (count,): (i64,) = sqlx::query_as("SELECT COUNT(1) FROM service")
-        .fetch_one(pool)
-        .await?;
-    Ok(count)
-}
-
 pub async fn update_service(
     pool: &SqlitePool,
     id: i64,

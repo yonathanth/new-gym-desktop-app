@@ -107,7 +107,7 @@ pub async fn list_attendance_by_date(
     
     let limit = limit.unwrap_or(100);
     let offset = offset.unwrap_or(0);
-    let sort_order = sort_order.unwrap_or("desc");
+    let sort_order = sort_direction(sort_order);
 
     let order_clause = match sort_by {
         Some("name") => " ORDER BY m.full_name",
@@ -458,4 +458,29 @@ pub async fn device_log_exists(pool: &SqlitePool, device_log_key: &str) -> Resul
     .fetch_one(pool)
     .await?;
     Ok(exists == 1)
+}
+
+/// The caller's sort direction as SQL. It is pushed into the query as text, so
+/// only these two literals may ever reach it; anything else falls back to the
+/// newest-first default.
+fn sort_direction(requested: Option<&str>) -> &'static str {
+    match requested {
+        Some(d) if d.eq_ignore_ascii_case("asc") => "ASC",
+        _ => "DESC",
+    }
+}
+
+#[cfg(test)]
+mod sort_direction_tests {
+    use super::sort_direction;
+
+    #[test]
+    fn only_asc_or_desc_reach_the_query() {
+        assert_eq!(sort_direction(Some("asc")), "ASC");
+        assert_eq!(sort_direction(Some("ASC")), "ASC");
+        assert_eq!(sort_direction(Some("desc")), "DESC");
+        assert_eq!(sort_direction(None), "DESC");
+        assert_eq!(sort_direction(Some("desc; DROP TABLE member")), "DESC");
+        assert_eq!(sort_direction(Some("asc, (SELECT 1)")), "DESC");
+    }
 }

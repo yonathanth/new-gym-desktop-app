@@ -1,4 +1,3 @@
-use serde::Deserialize;
 use tauri::State;
 
 use crate::service::attendance::{self as svc_att, AttendanceResultDto, AttendanceError, AttendanceListParams, AttendanceListItemDto, AttendanceCountDto, AttendanceStatsParams, AttendanceStatsDto};
@@ -14,9 +13,6 @@ impl From<AttendanceError> for ApiError {
         }
     }
 }
-
-#[derive(Debug, Deserialize)]
-pub struct CheckInByIdParams { pub member_id: i64 }
 
 #[tauri::command]
 pub async fn api_attendance_check_in_by_member_id(

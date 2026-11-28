@@ -33,3 +33,10 @@ muscle-frontend/
 bright-api/
 stitchwithgoogle-bright/
 favicon_io (4)/
+
+# Local databases, data exports and archives: these can hold real member data
+# and must never be committed.
+src-tauri/*.db
+*.sqlite3
+src-tauri/gym-data-export-*.json
+src-tauri/*.zip

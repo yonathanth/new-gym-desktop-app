@@ -541,6 +541,8 @@ export default function FinancialPage() {
   }, [transactions.length, page, limit]);
 
   const sanitizeText = (text: string) => {
+    // pdf-lib's standard fonts are Latin-1 only, so anything outside it is replaced.
+    // eslint-disable-next-line no-control-regex
     return text.replace(/[^\x00-\xFF]/g, "?");
   };
 

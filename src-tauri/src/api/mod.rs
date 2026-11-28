@@ -24,7 +24,6 @@ pub mod analytics;
 pub mod settings;
 pub mod import_export;
 pub mod license;
-pub mod pin;
 pub mod attendance;
 pub mod potential_customer;
 pub mod fingerprint;

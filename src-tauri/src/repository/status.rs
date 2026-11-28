@@ -19,14 +19,6 @@ pub struct MemberStatusInfo {
     pub service_max_usage: Option<i64>,
 }
 
-#[derive(Debug, Serialize)]
-pub struct StatusTransition {
-    pub member_id: i64,
-    pub from_status: String,
-    pub to_status: String,
-    pub reason: String,
-}
-
 // Get all members that might need status updates
 pub async fn get_all_members_for_status_check(pool: &SqlitePool) -> Result<Vec<MemberStatusInfo>, sqlx::Error> {
     sqlx::query_as::<_, MemberStatusInfo>(
@@ -96,32 +88,6 @@ pub async fn update_member_status(
     if new_status == "active" && result.rows_affected() > 0 {
         crate::repository::plan_history::record_quiet(pool, member_id, crate::repository::plan_history::PeriodChange::Started).await;
     }
-    Ok(result.rows_affected())
-}
-
-// Update member status and unfreeze
-pub async fn update_member_status_and_unfreeze(
-    pool: &SqlitePool,
-    member_id: i64,
-    new_status: &str,
-) -> Result<u64, sqlx::Error> {
-    let result = sqlx::query(
-        "UPDATE member SET 
-            status = ?,
-            frozen = 0,
-            frozen_start_date = NULL,
-            frozen_until_date = NULL,
-            frozen_reason = NULL,
-            freeze_duration_requested = NULL,
-            updated_at = CURRENT_TIMESTAMP
-        WHERE id = ?"
-    )
-    .bind(new_status)
-    .bind(member_id)
-    .execute(pool)
-    .await?;
-    
-    crate::repository::freeze_history::close_membership(pool, member_id).await?;
     Ok(result.rows_affected())
 }
 

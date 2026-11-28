@@ -99,10 +99,4 @@ async fn check_once(app: &AppHandle, repo: &RepositoryContext) {
         _ => {}
     }
 }
-
-#[cfg(test)]
-pub fn reset_for_test() {
-    if let Ok(mut guard) = LAST_REPORTED_ONLINE.lock() {
-        *guard = None;
-    }
-}
+

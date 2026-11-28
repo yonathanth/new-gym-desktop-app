@@ -59,7 +59,6 @@ export default function ClockCheckDialog() {
       alive = false;
       if (timer.current != null) window.clearInterval(timer.current);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   if (!step || !check) return null;

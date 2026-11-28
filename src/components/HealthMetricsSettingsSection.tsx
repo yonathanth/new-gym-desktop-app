@@ -48,7 +48,7 @@ export default function HealthMetricsSettingsSection() {
   const [newExcellentMin, setNewExcellentMin] = useState<string>("");
 
   // Form state for editing
-  const [_editMetricName, setEditMetricName] = useState("");
+  const [, setEditMetricName] = useState("");
   const [editAgeMin, setEditAgeMin] = useState<string>("");
   const [editAgeMax, setEditAgeMax] = useState<string>("");
   const [editGender, setEditGender] = useState<string>("");

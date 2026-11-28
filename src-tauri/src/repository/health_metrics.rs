@@ -304,16 +304,6 @@ pub async fn update_health_metric_standard(
     Ok(rec)
 }
 
-pub async fn get_health_metric_reminders(
-    pool: &SqlitePool,
-) -> Result<Vec<HealthMetricReminderRecord>, sqlx::Error> {
-    sqlx::query_as::<_, HealthMetricReminderRecord>(
-        "SELECT * FROM health_metric_reminders ORDER BY reminder_type"
-    )
-    .fetch_all(pool)
-    .await
-}
-
 pub async fn get_health_metric_reminder_by_type(
     pool: &SqlitePool,
     reminder_type: &str,

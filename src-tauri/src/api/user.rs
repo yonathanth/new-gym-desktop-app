@@ -234,9 +234,16 @@ pub async fn api_user_authenticate(
     input: user_svc::AuthenticateInput,
 ) -> Result<user_svc::UserDto, ApiError> {
     let attempted = input.username.clone();
+    if let Some(wait) = svc.login_throttle.locked_for(&attempted, std::time::Instant::now()) {
+        return Err(ApiError::Business(format!(
+            "Too many wrong PINs for this account. Try again in {} seconds.",
+            wait.as_secs().max(1)
+        )));
+    }
     let user = match user_svc::authenticate(&svc.repo, input).await {
         Ok(u) => u,
         Err(e) => {
+            svc.login_throttle.record_failure(&attempted, std::time::Instant::now());
             // A failed PIN is worth seeing: several in a row on one account is how a
             // guessed PIN shows up.
             svc.sign_out();
@@ -256,6 +263,8 @@ pub async fn api_user_authenticate(
             return Err(ApiError::from(e));
         }
     };
+
+    svc.login_throttle.record_success(&attempted);
 
     // The backend now knows who is at the till, so guards have something to ask.
     let granted = permissions::load(&svc.repo.pool, user.id, &user.role).await;

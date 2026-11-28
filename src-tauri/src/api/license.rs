@@ -39,6 +39,7 @@ pub async fn api_license_apply(svc: State<'_, ServiceContext>, input: ApplyLicen
 
 #[tauri::command]
 pub async fn api_license_clear(svc: State<'_, ServiceContext>) -> Result<LicenseStatusDto, ApiError> {
+    crate::api::error::require_admin(&svc)?;
     lic::clear_license(&svc.repo).await.map_err(ApiError::from)
 }
 

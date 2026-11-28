@@ -508,8 +508,6 @@ pub async fn log_door_event(pool: &SqlitePool, event: DoorEvent<'_>) -> Result<(
 
 // --- Credentials: the access methods a subject holds ---
 
-pub const METHOD_FACE: &str = "face";
-pub const METHOD_FINGER: &str = "finger";
 pub const METHOD_CARD: &str = "card";
 pub const METHOD_PASSWORD: &str = "password";
 
@@ -667,29 +665,9 @@ pub async fn pushed_values(
     Ok((card, password))
 }
 
-/// True when the subject holds at least one confirmed credential.
-pub async fn has_any_enrolled_credential(
-    pool: &SqlitePool,
-    subject_type: &str,
-    subject_id: i64,
-) -> Result<bool, sqlx::Error> {
-    let (exists,): (i64,) = sqlx::query_as(
-        "SELECT EXISTS( \
-           SELECT 1 FROM device_credential c \
-           JOIN device_enrollment e ON e.id = c.enrollment_id \
-           WHERE e.subject_type = ? AND e.subject_id = ? AND c.state = 'enrolled')",
-    )
-    .bind(subject_type)
-    .bind(subject_id)
-    .fetch_one(pool)
-    .await?;
-    Ok(exists == 1)
-}
-
 // --- Reconciliation drift ---
 
 pub const DRIFT_UNKNOWN_ON_DEVICE: &str = "unknown_on_device";
-pub const DRIFT_MISSING_ON_DEVICE: &str = "missing_on_device";
 
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
 pub struct DeviceDriftRecord {
@@ -819,22 +797,6 @@ pub async fn mark_seen_on_device(
     .execute(pool)
     .await?;
     Ok(())
-}
-
-/// Enrollments the terminal did not confirm during the most recent roster query.
-pub async fn enrollments_not_confirmed_since(
-    pool: &SqlitePool,
-    terminal_id: i64,
-    since: DateTime<Utc>,
-) -> Result<Vec<DeviceEnrollmentRecord>, sqlx::Error> {
-    sqlx::query_as::<_, DeviceEnrollmentRecord>(&format!(
-        "{} WHERE terminal_id = ? AND (last_seen_on_device_at IS NULL OR last_seen_on_device_at < ?)",
-        ENROLLMENT_SELECT
-    ))
-    .bind(terminal_id)
-    .bind(since)
-    .fetch_all(pool)
-    .await
 }
 
 /// Points an app subject at a specific device user ID.

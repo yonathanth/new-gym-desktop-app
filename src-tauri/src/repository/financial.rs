@@ -214,17 +214,6 @@ pub async fn get_transaction_by_id(
     .await
 }
 
-/// Returns all transactions in id order for export. No filters.
-pub async fn list_all_transactions_for_export(
-    pool: &SqlitePool,
-) -> Result<Vec<TransactionRecord>, sqlx::Error> {
-    sqlx::query_as::<_, TransactionRecord>(
-        "SELECT * FROM \"transaction\" ORDER BY id"
-    )
-    .fetch_all(pool)
-    .await
-}
-
 pub async fn get_transaction_by_id_with_joins(
     pool: &SqlitePool,
     id: i64,

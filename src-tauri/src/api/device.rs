@@ -10,7 +10,14 @@ use tauri::State;
 pub async fn api_device_config_get(
     svc: State<'_, ServiceContext>,
 ) -> Result<DeviceConfig, ApiError> {
-    get_device_config(&svc.repo).await.map_err(ApiError::from)
+    // Every signed-in screen reads the device kind and status, but only people who
+    // can change the settings need the terminal's communication password back.
+    crate::api::error::require_session(&svc)?;
+    let mut cfg = get_device_config(&svc.repo).await.map_err(ApiError::from)?;
+    if !svc.has_perm("devices.configure") {
+        cfg.comm_key.clear();
+    }
+    Ok(cfg)
 }
 
 #[tauri::command]
@@ -72,8 +79,13 @@ pub async fn api_device_config_update(
 /// commissioning does not require digging through rotating log files.
 #[tauri::command]
 pub async fn api_device_activity_log(
+    svc: State<'_, ServiceContext>,
     limit: Option<usize>,
 ) -> Result<Vec<crate::service::device_log::DeviceLogEntry>, ApiError> {
+    // Shown on the Access Device tab, which queue managers see too.
+    if !svc.has_perm("devices.queue.manage") {
+        crate::api::error::require_perm(&svc, "devices.configure")?;
+    }
     Ok(crate::service::device_log::tail(limit.unwrap_or(150)))
 }
 
@@ -82,14 +94,19 @@ pub async fn api_device_activity_log(
 /// Used when the activity log stays empty: it separates "nothing arrives" from
 /// "something arrives but the HTTP layer rejects it", which look identical otherwise.
 #[tauri::command]
-pub async fn api_device_raw_capture_start(port: Option<u16>) -> Result<bool, ApiError> {
+pub async fn api_device_raw_capture_start(
+    svc: State<'_, ServiceContext>,
+    port: Option<u16>,
+) -> Result<bool, ApiError> {
+    crate::api::error::require_perm(&svc, "devices.configure")?;
     crate::service::device_diag::start(port.unwrap_or(8091))
         .map(|_| true)
         .map_err(ApiError::Business)
 }
 
 #[tauri::command]
-pub async fn api_device_raw_capture_stop() -> Result<bool, ApiError> {
+pub async fn api_device_raw_capture_stop(svc: State<'_, ServiceContext>) -> Result<bool, ApiError> {
+    crate::api::error::require_perm(&svc, "devices.configure")?;
     crate::service::device_diag::stop();
     Ok(true)
 }

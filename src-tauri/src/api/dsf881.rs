@@ -133,6 +133,7 @@ pub async fn api_dsf881_enroll(
     method: String,
     finger_index: Option<i64>,
 ) -> Result<EnrollOutcome, ApiError> {
+    crate::api::device_access::require_credential_access(&svc, &subject_type)?;
     let terminal_id = match terminal_id {
         Some(id) => id,
         None => dsf881_sync::default_terminal(&svc.repo)
@@ -178,6 +179,7 @@ pub async fn api_dsf881_set_value(
     method: String,
     value: String,
 ) -> Result<String, ApiError> {
+    crate::api::device_access::require_credential_access(&svc, &subject_type)?;
     dsf881_sync::set_value_credential(&svc.repo, &subject_type, subject_id, &method, &value)
         .await
         .map_err(ApiError::from)
@@ -192,6 +194,7 @@ pub async fn api_dsf881_remove_credential(
     method: String,
     finger_index: Option<i64>,
 ) -> Result<bool, ApiError> {
+    crate::api::device_access::require_credential_access(&svc, &subject_type)?;
     let removed = dsf881_sync::remove_credential(
         &svc.repo,
         &subject_type,

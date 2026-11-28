@@ -3,6 +3,12 @@ use tauri::State;
 
 use crate::logging::{AppLogger, LogEntry, LogReader};
 
+/// The logs hold device traffic and error detail, and `clear_old` destroys the
+/// record, so all of these are for administrators only.
+fn require_admin(svc: &crate::service::ServiceContext) -> Result<(), String> {
+    crate::api::error::require_admin(svc).map_err(|_| "This needs a manager account".to_string())
+}
+
 #[derive(Debug, Deserialize)]
 pub struct LogParams {
     pub limit: Option<usize>,
@@ -25,9 +31,11 @@ pub struct LogStatsResponse {
 
 #[tauri::command]
 pub async fn api_logs_get_recent(
+    svc: State<'_, crate::service::ServiceContext>,
     logger: State<'_, AppLogger>,
     params: Option<LogParams>,
 ) -> Result<LogsResponse, String> {
+    require_admin(&svc)?;
     let limit = params.as_ref().and_then(|p| p.limit).unwrap_or(100);
     
     let reader = LogReader::new(logger.get_log_dir().clone());
@@ -42,9 +50,11 @@ pub async fn api_logs_get_recent(
 
 #[tauri::command]
 pub async fn api_logs_get_errors(
+    svc: State<'_, crate::service::ServiceContext>,
     logger: State<'_, AppLogger>,
     params: Option<LogParams>,
 ) -> Result<LogsResponse, String> {
+    require_admin(&svc)?;
     let limit = params.as_ref().and_then(|p| p.limit).unwrap_or(50);
     
     let reader = LogReader::new(logger.get_log_dir().clone());
@@ -59,9 +69,11 @@ pub async fn api_logs_get_errors(
 
 #[tauri::command]
 pub async fn api_logs_search_by_error_id(
+    svc: State<'_, crate::service::ServiceContext>,
     logger: State<'_, AppLogger>,
     error_id: String,
 ) -> Result<LogsResponse, String> {
+    require_admin(&svc)?;
     let reader = LogReader::new(logger.get_log_dir().clone());
     let logs = reader.search_logs_by_error_id(&error_id).await
         .map_err(|e| format!("Failed to search logs: {}", e))?;
@@ -74,8 +86,10 @@ pub async fn api_logs_search_by_error_id(
 
 #[tauri::command]
 pub async fn api_logs_get_stats(
+    svc: State<'_, crate::service::ServiceContext>,
     logger: State<'_, AppLogger>,
 ) -> Result<LogStatsResponse, String> {
+    require_admin(&svc)?;
     let reader = LogReader::new(logger.get_log_dir().clone());
     
     // Get recent logs to count
@@ -100,9 +114,11 @@ pub async fn api_logs_get_stats(
 
 #[tauri::command]
 pub async fn api_logs_clear_old(
+    svc: State<'_, crate::service::ServiceContext>,
     logger: State<'_, AppLogger>,
     days_to_keep: Option<u32>,
 ) -> Result<String, String> {
+    require_admin(&svc)?;
     let days = days_to_keep.unwrap_or(30);
     let reader = LogReader::new(logger.get_log_dir().clone());
     

@@ -274,45 +274,6 @@ fn validate_transaction_input(input: &CreateTransactionInput) -> Result<(), Fina
     Ok(())
 }
 
-#[allow(dead_code)]
-fn transaction_record_to_dto(rec: repo::TransactionRecord) -> TransactionDto {
-    TransactionDto {
-        id: rec.id,
-        transaction_type: rec.transaction_type,
-        amount: rec.amount,
-        transaction_date: rec.transaction_date,
-        description: rec.description,
-        member_id: rec.member_id,
-        service_id: rec.service_id,
-        payment_method_id: rec.payment_method_id,
-        income_category_id: rec.income_category_id,
-        payment_status: rec.payment_status,
-        subscription_period_start: rec.subscription_period_start,
-        subscription_period_end: rec.subscription_period_end,
-        expense_category_id: rec.expense_category_id,
-        vendor: rec.vendor,
-        receipt_url: rec.receipt_url,
-        notes: rec.notes,
-        reference_transaction_id: rec.reference_transaction_id,
-        original_amount: rec.original_amount,
-        discount_amount: rec.discount_amount,
-        discount_id: rec.discount_id,
-        discount_code: rec.discount_code,
-        additional_service_id: rec.additional_service_id,
-        usage_service_id: rec.usage_service_id,
-        member_group_id: rec.member_group_id,
-        created_at: rec.created_at,
-        updated_at: rec.updated_at,
-        // These will be populated by joins in list queries
-        member_name: None,
-        group_name: None,
-        service_name: None,
-        payment_method_name: None,
-        income_category_name: None,
-        expense_category_name: None,
-    }
-}
-
 fn transaction_with_joins_to_dto(rec: repo::TransactionWithJoins) -> TransactionDto {
     TransactionDto {
         id: rec.id,

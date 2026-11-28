@@ -1,6 +1,6 @@
 use crate::api::error::ApiError;
 use crate::service::sync::{
-    reset_for_new_site, same_site, sync_all, test_connection, SyncConfig,
+    reset_for_new_site, same_site, sync_all, test_connection,
     SyncConnectionTestResult, SyncError, SyncResult,
 };
 use crate::service::ServiceContext;
@@ -72,21 +72,27 @@ pub async fn api_sync_test_connection(
     test_connection(&svc.repo).await.map_err(ApiError::from)
 }
 
+/// The sync settings as the Settings page sees them. The website API key is never
+/// sent back to the UI: `has_key` says whether one is saved, and the page sends a
+/// key only when the user types a new one (a missing key leaves the saved one).
+#[derive(serde::Serialize)]
+pub struct SyncConfigView {
+    pub enabled: bool,
+    pub api_url: String,
+    pub has_key: bool,
+}
+
 #[tauri::command]
-pub async fn api_sync_config_get(svc: State<'_, ServiceContext>) -> Result<SyncConfig, ApiError> {
-    use crate::service::sync::get_sync_config_raw;
-    let cfg = get_sync_config_raw(&svc.repo)
+pub async fn api_sync_config_get(svc: State<'_, ServiceContext>) -> Result<SyncConfigView, ApiError> {
+    crate::api::error::require_perm(&svc, "settings.sync")?;
+    let cfg = crate::service::sync::get_sync_config_raw(&svc.repo)
         .await
         .map_err(|e| ApiError::Database(e.to_string()))?;
-    log::info!(
-        "[SYNC] api_sync_config_get: enabled={}, url_empty={}, key_empty={}, url_len={}, key_len={}",
-        cfg.enabled,
-        cfg.api_url.is_empty(),
-        cfg.api_key.is_empty(),
-        cfg.api_url.len(),
-        cfg.api_key.len()
-    );
-    Ok(cfg)
+    Ok(SyncConfigView {
+        enabled: cfg.enabled,
+        has_key: !cfg.api_key.trim().is_empty(),
+        api_url: cfg.api_url,
+    })
 }
 
 #[tauri::command]

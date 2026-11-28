@@ -31,6 +31,16 @@ pub fn require_admin(svc: &crate::service::ServiceContext) -> Result<(), ApiErro
     }
 }
 
+/// Refuses a call unless someone is signed in, whatever their role.
+///
+/// For front-desk work every account may do, but nothing reachable before sign-in
+/// may (the backend otherwise answers an unauthenticated call as a receptionist).
+pub fn require_session(svc: &crate::service::ServiceContext) -> Result<(), ApiError> {
+    svc.session()
+        .map(|_| ())
+        .ok_or_else(|| ApiError::Unauthorized("Sign in first".to_string()))
+}
+
 /// Refuses a call unless the root developer account is signed in.
 ///
 /// Guards the recovery console: listing every account, rewriting any account's

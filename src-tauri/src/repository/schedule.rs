@@ -14,25 +14,6 @@ pub struct ScheduleRecord {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
-pub struct ScheduleItemRecord {
-    pub id: i64,
-    pub schedule_id: i64,
-    pub day_of_week: i64,
-    pub title: String,
-    pub start_time: String,
-    pub end_time: String,
-    pub time_period: String,
-    pub staff_id: Option<i64>,
-    pub custom_trainer_name: Option<String>,
-    pub room: Option<String>,
-    pub color: Option<String>,
-    pub capacity: Option<i64>,
-    pub notes: Option<String>,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
 pub struct ScheduleItemWithStaffRecord {
     pub id: i64,
     pub schedule_id: i64,

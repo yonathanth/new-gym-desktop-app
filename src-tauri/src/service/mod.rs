@@ -25,6 +25,7 @@ pub struct Session {
 pub struct ServiceContext {
     pub repo: RepositoryContext,
     session: Arc<Mutex<Option<Session>>>,
+    pub login_throttle: Arc<login_throttle::LoginThrottle>,
 }
 
 impl ServiceContext {
@@ -32,6 +33,7 @@ impl ServiceContext {
         Self {
             repo,
             session: Arc::new(Mutex::new(None)),
+            login_throttle: Arc::new(login_throttle::LoginThrottle::default()),
         }
     }
 
@@ -96,6 +98,7 @@ pub mod audit;
 pub mod attendance;
 pub mod financial;
 pub mod inventory;
+pub mod login_throttle;
 pub mod inventory_units;
 pub mod health_metrics;
 pub mod import_export;
@@ -107,7 +110,6 @@ pub mod permissions;
 pub mod price_history;
 pub mod sms_outreach;
 pub mod sms_prospects;
-pub mod pin;
 pub mod potential_customer;
 pub mod reports;
 pub mod service;
@@ -641,15 +643,6 @@ impl FingerprintManagerHandle {
 
     pub fn delete_single_template(member_id: i64) {
         Self::remove_template("member", member_id);
-    }
-
-    // Keep the old function for backward compatibility, but make it use update_template
-    pub fn reload_single_template(member_id: i64, template: Option<&[u8]>) {
-        if let Some(tpl) = template {
-            Self::update_single_template(member_id, tpl);
-        } else {
-            Self::delete_single_template(member_id);
-        }
     }
 
     pub fn request_enroll() -> bool {

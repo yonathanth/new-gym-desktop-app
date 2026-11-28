@@ -3,7 +3,6 @@ mod db;
 mod repository;
 mod service;
 mod logging;
-mod dbdump;
 use tauri::Manager;
 use crate::logging::{AppLogger, ErrorContext};
 
@@ -309,10 +308,6 @@ pub fn run() {
         crate::api::license::api_license_root_set,
         crate::api::license::api_recovery_apply,
         // PIN
-        crate::api::pin::api_pin_status,
-        crate::api::pin::api_pin_enable,
-        crate::api::pin::api_pin_disable,
-        crate::api::pin::api_pin_verify,
         // Fingerprint
         crate::api::fingerprint::api_fingerprint_enroll_request,
         crate::api::fingerprint::api_fingerprint_debug_ping,

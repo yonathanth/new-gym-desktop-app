@@ -17,6 +17,7 @@ pub async fn api_device_enroll_request(
     subject_id: i64,
     modality: Option<String>,
 ) -> Result<String, ApiError> {
+    require_credential_access(&svc, &subject_type)?;
     let modality = modality.unwrap_or_else(|| "face".to_string());
     queue_enrollment(&svc.repo, &subject_type, subject_id, &modality)
         .await
@@ -34,6 +35,7 @@ pub async fn api_device_grant_access_methods(
     subject_id: i64,
     methods: Vec<crate::service::device_sync::AccessMethodRequest>,
 ) -> Result<crate::service::device_sync::EnrollmentPlan, ApiError> {
+    require_credential_access(&svc, &subject_type)?;
     crate::service::device_sync::queue_access_methods(
         &svc.repo,
         &subject_type,
@@ -290,6 +292,7 @@ pub async fn api_device_remove_credential(
     method: String,
     finger_index: Option<i64>,
 ) -> Result<bool, ApiError> {
+    require_credential_access(&svc, &subject_type)?;
     let Some(terminal) = crate::repository::device::get_primary(&svc.repo.pool)
         .await
         .map_err(|e| ApiError::Database(e.to_string()))?
@@ -768,6 +771,7 @@ pub async fn api_device_link_subject(
     subject_id: i64,
     device_pin: String,
 ) -> Result<(), ApiError> {
+    require_credential_access(&svc, &subject_type)?;
     let device_pin = device_pin.trim().to_string();
     if device_pin.is_empty() {
         return Err(ApiError::Validation("A device user ID is required".into()));
@@ -820,6 +824,7 @@ pub async fn api_device_unlink_subject(
     subject_type: String,
     subject_id: i64,
 ) -> Result<(), ApiError> {
+    require_credential_access(&svc, &subject_type)?;
     let Some(terminal) = crate::repository::device::get_primary(&svc.repo.pool)
         .await
         .map_err(|e| ApiError::Database(e.to_string()))?
@@ -938,4 +943,17 @@ pub async fn api_device_relink_all(
     )
     .await;
     Ok(result)
+}
+
+/// Who may change the credentials that open the door for someone.
+///
+/// Enrolling a member is a front-desk job, so any signed-in account may; a staff
+/// member's access also opens staff areas and feeds payroll scans, so it needs
+/// `staff.manage`. Nobody may do either before signing in.
+pub(crate) fn require_credential_access(svc: &ServiceContext, subject_type: &str) -> Result<(), ApiError> {
+    crate::api::error::require_session(svc)?;
+    if subject_type == "staff" {
+        crate::api::error::require_perm(svc, "staff.manage")?;
+    }
+    Ok(())
 }

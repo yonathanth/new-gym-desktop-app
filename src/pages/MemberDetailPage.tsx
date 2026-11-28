@@ -474,7 +474,7 @@ export default function MemberDetailPage({
                 {!terminalSelected && (
                   <DetailRow
                     label="Biometric Scan"
-                    value={Boolean(member.fingerprint_template) ? "Enrolled" : "Not Enrolled"}
+                    value={member.fingerprint_template ? "Enrolled" : "Not Enrolled"}
                     accent={member.fingerprint_template ? "var(--c-4ade80)" : "var(--c-fbbf24)"}
                   />
                 )}

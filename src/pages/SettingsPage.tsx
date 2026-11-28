@@ -217,6 +217,9 @@ export default function SettingsPage({ initialTab }: { initialTab?: SettingsTab 
   const [syncEnabled, setSyncEnabled] = useState<boolean>(false);
   const [syncApiUrl, setSyncApiUrl] = useState<string>("");
   const [syncApiKey, setSyncApiKey] = useState<string>("");
+  const [syncHasKey, setSyncHasKey] = useState(false);
+  // A typed key, or the one already saved (which the backend never sends back).
+  const syncKeyReady = syncApiKey.trim() !== "" || syncHasKey;
   const [syncStatusData, setSyncStatusData] = useState<SyncStatus | null>(null);
   const [syncTesting, setSyncTesting] = useState<boolean>(false);
   const [syncTriggering, setSyncTriggering] = useState<boolean>(false);
@@ -259,7 +262,7 @@ export default function SettingsPage({ initialTab }: { initialTab?: SettingsTab 
         const config = await syncConfigGet();
         setSyncEnabled(config.enabled);
         setSyncApiUrl(config.api_url || "");
-        setSyncApiKey(config.api_key || "");
+        setSyncHasKey(config.has_key);
       } catch {}
       try {
         const sys = await settingsGet();
@@ -1106,7 +1109,7 @@ export default function SettingsPage({ initialTab }: { initialTab?: SettingsTab 
                             setError("Please enter Sync API URL before enabling sync.");
                             return;
                           }
-                          if (!key) {
+                          if (!key && !syncHasKey) {
                             setError("Please enter Sync API key before enabling sync.");
                             return;
                           }
@@ -1199,7 +1202,7 @@ export default function SettingsPage({ initialTab }: { initialTab?: SettingsTab 
                 <input
                   className="input"
                   type="password"
-                  placeholder="Enter API key"
+                  placeholder={syncHasKey ? "Saved. Type a new key to replace it" : "Enter API key"}
                   value={syncApiKey}
                   onChange={(e) => setSyncApiKey(e.target.value)}
                   onBlur={async () => {
@@ -1209,6 +1212,7 @@ export default function SettingsPage({ initialTab }: { initialTab?: SettingsTab 
                         syncApiUrl.trim() || undefined,
                         syncApiKey.trim() || undefined
                       );
+                      if (syncApiKey.trim()) setSyncHasKey(true);
                     } catch (e: any) {
                       setError(e?.message || "Failed to update API key");
                     }
@@ -1220,7 +1224,7 @@ export default function SettingsPage({ initialTab }: { initialTab?: SettingsTab 
               <div style={{ display: "flex", gap: 12, flexWrap: "wrap", marginTop: 4 }}>
                 <button
                   className="button ghost"
-                  disabled={syncTesting || !syncApiUrl.trim() || !syncApiKey.trim()}
+                  disabled={syncTesting || !syncApiUrl.trim() || !syncKeyReady}
                   onClick={async () => {
                     const startMs = Date.now();
                     setSyncTesting(true);
@@ -1252,7 +1256,7 @@ export default function SettingsPage({ initialTab }: { initialTab?: SettingsTab 
 
                 <button
                   className="button"
-                  disabled={syncTriggering || !syncApiUrl.trim() || !syncApiKey.trim()}
+                  disabled={syncTriggering || !syncApiUrl.trim() || !syncKeyReady}
                   onClick={async () => {
                     if (!syncEnabled) {
                       setError("Please enable sync before running manual sync.");
@@ -1291,7 +1295,7 @@ export default function SettingsPage({ initialTab }: { initialTab?: SettingsTab 
 
                 <button
                   className="button ghost"
-                  disabled={syncTriggering || !syncApiUrl.trim() || !syncApiKey.trim()}
+                  disabled={syncTriggering || !syncApiUrl.trim() || !syncKeyReady}
                   title="For a website that is new or lost its data: sends every member, plan, payment and record again"
                   onClick={async () => {
                     if (!syncEnabled) {

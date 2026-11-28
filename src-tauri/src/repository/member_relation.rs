@@ -5,19 +5,7 @@
 //! numbers, and two strangers can end up on one office line. The relation is recorded
 //! explicitly instead of inferred, so the app never guesses at a family.
 
-use chrono::{DateTime, Utc};
-use serde::Serialize;
-use sqlx::{FromRow, SqlitePool};
-
-#[derive(Debug, Clone, Serialize, FromRow)]
-pub struct MemberRelationRow {
-    pub id: i64,
-    pub member_id: i64,
-    pub related_member_id: i64,
-    pub relation: String,
-    pub note: Option<String>,
-    pub created_at: DateTime<Utc>,
-}
+use sqlx::SqlitePool;
 
 /// How a relation reads from the other member's side.
 ///

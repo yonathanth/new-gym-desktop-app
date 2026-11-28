@@ -1,69 +1,52 @@
-# React + TypeScript + Vite
+# Shalops Gym Management (desktop)
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+Offline-first desktop app for running a gym front desk: members, plans, attendance,
+payments, staff, inventory, SMS and access-control terminals. Data lives in a local
+SQLite database and is synced one way to the gym's website.
 
-Currently, two official plugins are available:
+Read [CLAUDE.md](CLAUDE.md) before changing anything: installed copies hold real
+member and payment data, and schema changes run on every gym machine.
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Babel](https://babeljs.io/) for Fast Refresh
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/) for Fast Refresh
+## Stack
 
-## Expanding the ESLint configuration
+- **Shell:** Tauri 2 (`src-tauri/`, Rust)
+- **UI:** React 19 + TypeScript + Vite (`src/`)
+- **Storage:** SQLite via sqlx. The database lives in the per-user local app-data
+  folder (`database.sqlite3`). Migrations are in `src-tauri/migrations/` and run at startup.
+- **Devices:** ZKTeco terminals over the PUSH/ADMS protocol (the app runs a small
+  HTTP server the terminal dials into), DS-F881 terminals over their HTTP API, and a
+  ZK9500 USB fingerprint reader through the `fingerprint_sidecar` binary.
 
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
+## Layout
 
-```js
-export default tseslint.config([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-
-      // Remove tseslint.configs.recommended and replace with this
-      ...tseslint.configs.recommendedTypeChecked,
-      // Alternatively, use this for stricter rules
-      ...tseslint.configs.strictTypeChecked,
-      // Optionally, add this for stylistic rules
-      ...tseslint.configs.stylisticTypeChecked,
-
-      // Other configs...
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+```
+src/                  React app
+  api/tauri.ts        typed wrappers for every Tauri command the UI calls
+  pages/, components/ screens and shared UI
+src-tauri/src/
+  api/                #[tauri::command] handlers; auth/permission guards live here
+                      (api/error.rs: require_session / require_perm / require_admin)
+  service/            business logic, sync, device protocols, permissions
+  repository/         SQL
+  db/                 pool setup, migrations, sync triggers
+src-tauri/migrations/ SQLite migrations (checksummed; never edit a shipped one)
 ```
 
-You can also install [eslint-plugin-react-x](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-dom) for React-specific lint rules:
+## Development
 
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
-
-export default tseslint.config([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-      // Enable lint rules for React
-      reactX.configs['recommended-typescript'],
-      // Enable lint rules for React DOM
-      reactDom.configs.recommended,
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+```sh
+npm install
+npm run tauri dev       # app with hot reload (Vite on :3000)
+npm run lint            # ESLint
+npx tsc -p tsconfig.app.json --noEmit
+cd src-tauri && cargo test
 ```
+
+Use a throwaway local database for development. Never point a dev build at the
+production website or sync real data from it.
+
+## Sync
+
+Sync is one way: desktop to website. The only data pulled back is website
+prospects, online-payment decisions and paid payroll. The website URL and API key
+are set in Settings → Cloud Sync, and the key is never shown again after it is saved.

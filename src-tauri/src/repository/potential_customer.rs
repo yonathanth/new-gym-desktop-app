@@ -444,34 +444,3 @@ pub async fn delete_potential_customer(
     Ok(result.rows_affected())
 }
 
-pub async fn find_by_phone_or_email(
-    pool: &SqlitePool,
-    phone_number: Option<&str>,
-    email: Option<&str>,
-) -> Result<Option<PotentialCustomerRecord>, sqlx::Error> {
-    let mut qb = QueryBuilder::new(
-        "SELECT id, cloud_id, full_name, phone_number, email, registered_at, status, 
-                converted_at, converted_to_member_id, service_id, notes, age, height, telegram_username, remark, objective, last_synced_at, created_at, updated_at
-         FROM potential_customer WHERE "
-    );
-
-    if let Some(phone) = phone_number {
-        qb.push("phone_number = ");
-        qb.push_bind(phone);
-        if email.is_some() {
-            qb.push(" OR ");
-        }
-    }
-    if let Some(em) = email {
-        qb.push("email = ");
-        qb.push_bind(em);
-    }
-
-    qb.push(" LIMIT 1");
-
-    let result = qb.build_query_as::<PotentialCustomerRecord>()
-        .fetch_optional(pool)
-        .await?;
-    Ok(result)
-}
-

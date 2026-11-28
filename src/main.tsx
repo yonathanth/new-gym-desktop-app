@@ -19,7 +19,6 @@ import * as tauriCore from "@tauri-apps/api/core";
 
 // Expose Tauri core API for convenient testing in DevTools during development
 if (import.meta && (import.meta as any).env && (import.meta as any).env.DEV) {
-  // @ts-ignore
   (window as any).__TAURI__ = { core: tauriCore };
   // Optional: (window as any).invoke = tauriCore.invoke;
   console.log("__TAURI__ core attached for dev console testing");

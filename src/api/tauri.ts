@@ -87,7 +87,7 @@ export interface CreateServiceInput {
   group_open_ended?: boolean;
 }
 
-export interface UpdateServiceInput extends CreateServiceInput {}
+export type UpdateServiceInput = CreateServiceInput;
 
 export interface ServiceCategoryCountDto {
   category: string;
@@ -487,10 +487,6 @@ export async function staffCount(search?: string): Promise<number> {
   return await invoke<number>("api_staff_count", { search: search ?? null });
 }
 
-export async function staffGetById(id: number): Promise<StaffDto> {
-  return await invoke<StaffDto>("api_staff_get_by_id", { id });
-}
-
 export interface CreateStaffInput {
   full_name: string;
   phone_number?: string | null;
@@ -545,12 +541,6 @@ export interface StaffAttendanceRecordDto {
 export interface StaffAttendanceDaysDto {
   days_with_attendance: number;
   total_days_in_range: number;
-}
-
-export async function staffAttendanceRecordScan(
-  staff_id: number
-): Promise<{ staff_id: number; full_name: string; scanned_at: string; message: string }> {
-  return await invoke("api_staff_attendance_record_scan", { staff_id });
 }
 
 export async function staffAttendanceListByStaffAndRange(
@@ -917,16 +907,6 @@ export interface OverallStatsDto {
   inactive_members: number;
 }
 
-export async function analyticsOverallStats(): Promise<OverallStatsDto> {
-  return await invoke<OverallStatsDto>("api_analytics_overall_stats");
-}
-
-export async function analyticsGet(period: string): Promise<AnalyticsDataDto> {
-  return await invoke<AnalyticsDataDto>("api_analytics_get", {
-    params: { period },
-  });
-}
-
 export interface SliceDto {
   label: string;
   count: number;
@@ -966,41 +946,6 @@ export async function reportsFinancialTables(
 ): Promise<ReportTableDto[]> {
   return await invoke<ReportTableDto[]>("api_reports_financial_tables", {
     segments,
-  });
-}
-export async function analyticsMemberDistributionByStatus(): Promise<
-  SliceDto[]
-> {
-  return await invoke<SliceDto[]>("api_analytics_member_distribution_status");
-}
-export async function analyticsMemberDistributionByService(): Promise<
-  SliceDto[]
-> {
-  return await invoke<SliceDto[]>("api_analytics_member_distribution_service");
-}
-export async function analyticsAttendance(
-  period: "week" | "month" | "year"
-): Promise<{ label: string; count: number }[]> {
-  return await invoke<{ label: string; count: number }[]>(
-    "api_analytics_attendance",
-    { params: { period } }
-  );
-}
-
-export async function analyticsHourlyAttendance(
-  period: string
-): Promise<{ label: string; count: number }[]> {
-  return await invoke<{ label: string; count: number }[]>(
-    "api_analytics_hourly_attendance",
-    { params: { period } }
-  );
-}
-
-export async function analyticsOverallForPeriod(
-  period: string
-): Promise<OverallStatsDto> {
-  return await invoke<OverallStatsDto>("api_analytics_overall_for_period", {
-    period,
   });
 }
 
@@ -1070,14 +1015,6 @@ export async function settingsUpdateCalendar(
   });
 }
 
-export async function settingsUpdateGymName(
-  gym_name: string
-): Promise<SystemSettingsDto> {
-  return await invoke<SystemSettingsDto>("api_settings_update_gym_name", {
-    input: { gym_name },
-  });
-}
-
 // Import/Export API
 export interface HealthMetricReminderDto {
   id: number;
@@ -1131,9 +1068,6 @@ export async function licenseStatus(): Promise<LicenseStatusDto> {
 export async function licenseApply(input: ApplyLicenseInput) {
   return await invoke<{ token: string }>("api_license_apply", { input });
 }
-export async function licenseClear() {
-  return await invoke<LicenseStatusDto>("api_license_clear");
-}
 export interface RootSetLicenseInput {
   licensed: boolean;
   mode: "unlimited" | "periodic" | string;
@@ -1141,23 +1075,6 @@ export interface RootSetLicenseInput {
 }
 export async function licenseRootSet(input: RootSetLicenseInput): Promise<LicenseStatusDto> {
   return await invoke<LicenseStatusDto>("api_license_root_set", { input });
-}
-export async function recoveryApply(input: ApplyRecoveryInput) {
-  return await invoke<boolean>("api_recovery_apply", { input });
-}
-
-// PIN API
-export async function pinStatus(): Promise<boolean> {
-  return await invoke<boolean>("api_pin_status");
-}
-export async function pinEnable(pin: string): Promise<boolean> {
-  return await invoke<boolean>("api_pin_enable", { input: { pin } });
-}
-export async function pinDisable(): Promise<boolean> {
-  return await invoke<boolean>("api_pin_disable");
-}
-export async function pinVerify(pin: string): Promise<boolean> {
-  return await invoke<boolean>("api_pin_verify", { input: { pin } });
 }
 
 // Multi-role Users & Authentication API
@@ -1235,10 +1152,6 @@ export async function userLoginAccounts(): Promise<LoginAccount[]> {
 
 export async function userListAllRoot(): Promise<UserDto[]> {
   return await invoke<UserDto[]>("api_user_list_all_root");
-}
-
-export async function userGetById(id: number): Promise<UserDto> {
-  return await invoke<UserDto>("api_user_get_by_id", { id });
 }
 
 export async function userCreate(input: CreateUserInput): Promise<UserDto> {
@@ -1659,17 +1572,6 @@ export async function transactionList(
   return await invoke<TransactionDto[]>("api_transaction_list", { params });
 }
 
-export async function transactionUpdate(
-  id: number,
-  input: UpdateTransactionInput
-): Promise<TransactionDto> {
-  return await invoke<TransactionDto>("api_transaction_update", { id, input });
-}
-
-export async function transactionDelete(id: number): Promise<void> {
-  return await invoke<void>("api_transaction_delete", { id });
-}
-
 // Payment Methods API
 export async function paymentMethodList(
   includeInactive?: boolean
@@ -1886,52 +1788,14 @@ export async function healthMetricStandardUpdate(
   });
 }
 
-export async function healthMetricShouldRemind(
-  member_id: number,
-  reminder_type: string
-): Promise<boolean> {
-  return await invoke<boolean>("api_health_metric_should_remind", {
-    member_id,
-    reminder_type,
-  });
-}
-
-export async function healthMetricMembersDueForReminder(
-  reminder_type: string
-): Promise<number[]> {
-  return await invoke<number[]>("api_health_metric_members_due_for_reminder", {
-    reminder_type,
-  });
-}
-
 // Financial Summaries API
-export async function financialRevenueSummary(
-  startDate: string,
-  endDate: string
-): Promise<RevenueSummaryDto> {
-  return await invoke<RevenueSummaryDto>("api_financial_revenue_summary", {
-    startDate,
-    endDate,
-  });
-}
-
-export async function financialPaymentStatus(
-  memberId: number,
-  subscriptionStart: string,
-  subscriptionEnd: string
-): Promise<PaymentStatusDto> {
-  return await invoke<PaymentStatusDto>("api_financial_payment_status", {
-    memberId,
-    subscriptionStart,
-    subscriptionEnd,
-  });
-}
 
 // Sync API
 export interface SyncConfig {
   enabled: boolean;
   api_url: string;
-  api_key: string;
+  /** Whether a website API key is saved. The key itself is never sent to the UI. */
+  has_key: boolean;
 }
 
 export interface SyncResult {
@@ -2306,29 +2170,6 @@ export interface DoorEventDto {
   result: string;
   detail: string | null;
   created_at: string;
-}
-
-/**
- * Puts the terminal into enrollment mode for one subject and returns the device
- * PIN they were assigned. The member then presents their face at the terminal.
- */
-export async function deviceEnrollRequest(
-  subjectType: DeviceSubjectType,
-  subjectId: number,
-  modality: DeviceModality = "face"
-): Promise<string> {
-  return await invoke<string>("api_device_enroll_request", {
-    subjectType,
-    subjectId,
-    modality,
-  });
-}
-
-export async function deviceSyncSubject(
-  subjectType: DeviceSubjectType,
-  subjectId: number
-): Promise<boolean> {
-  return await invoke<boolean>("api_device_sync_subject", { subjectType, subjectId });
 }
 
 /** Asks the terminal to report what it holds. Changes nothing on the terminal. */
@@ -3228,10 +3069,6 @@ export async function usageServiceList(
   });
 }
 
-export async function usageServiceGet(id: number): Promise<UsageServiceDto> {
-  return await invoke<UsageServiceDto>("api_usage_service_get", { id });
-}
-
 export async function usageServiceCreate(
   input: CreateUsageServiceInput
 ): Promise<UsageServiceDto> {
@@ -3247,12 +3084,6 @@ export async function usageServiceUpdate(
 
 export async function usageServiceDelete(id: number): Promise<boolean> {
   return await invoke<boolean>("api_usage_service_delete", { id });
-}
-
-export async function serviceUsageRecord(
-  input: RecordServiceUsageInput
-): Promise<ServiceUsageDto> {
-  return await invoke<ServiceUsageDto>("api_service_usage_record", { input });
 }
 
 /** Records a whole drop-in visit, all or nothing, priced by the server. */
@@ -3349,14 +3180,6 @@ export interface CalculateDiscountResult {
 
 export async function discountList(): Promise<DiscountDto[]> {
   return await invoke<DiscountDto[]>("api_discount_list");
-}
-
-export async function discountGetById(id: number): Promise<DiscountDto> {
-  return await invoke<DiscountDto>("api_discount_get_by_id", { id });
-}
-
-export async function discountGetByCode(code: string): Promise<DiscountDto | null> {
-  return await invoke<DiscountDto | null>("api_discount_get_by_code", { code });
 }
 
 /**
@@ -3510,10 +3333,6 @@ export async function financeCutGetActive(): Promise<FinanceCutDto[]> {
   return await invoke<FinanceCutDto[]>("api_finance_cut_get_active");
 }
 
-export async function financeCutGetById(id: number): Promise<FinanceCutDto> {
-  return await invoke<FinanceCutDto>("api_finance_cut_get_by_id", { id });
-}
-
 export async function financeCutCreate(input: CreateFinanceCutInput): Promise<FinanceCutDto> {
   return await invoke<FinanceCutDto>("api_finance_cut_create", { input });
 }
@@ -3528,24 +3347,6 @@ export async function financeCutToggleActive(id: number): Promise<boolean> {
 
 export async function financeCutDelete(id: number): Promise<void> {
   return await invoke<void>("api_finance_cut_delete", { id });
-}
-
-export async function financeCutCalculate(
-  grossAmount: number,
-  serviceId?: number,
-  additionalServiceId?: number,
-  usageServiceId?: number
-): Promise<TransactionCutsBreakdownDto> {
-  return await invoke<TransactionCutsBreakdownDto>("api_finance_cut_calculate", {
-    gross_amount: grossAmount,
-    grossAmount,
-    service_id: serviceId,
-    serviceId,
-    additional_service_id: additionalServiceId,
-    additionalServiceId,
-    usage_service_id: usageServiceId,
-    usageServiceId,
-  });
 }
 
 // ---------------------------------------------------------------------------
@@ -3630,14 +3431,6 @@ export interface UpdateScheduleItemInput {
 
 export async function scheduleList(): Promise<ScheduleDto[]> {
   return await invoke<ScheduleDto[]>("api_schedule_list");
-}
-
-export async function scheduleGet(id: number): Promise<ScheduleDto> {
-  return await invoke<ScheduleDto>("api_schedule_get", { id });
-}
-
-export async function scheduleGetMain(): Promise<ScheduleDto | null> {
-  return await invoke<ScheduleDto | null>("api_schedule_get_main");
 }
 
 export async function scheduleCreate(input: CreateScheduleInput): Promise<ScheduleDto> {
@@ -3797,22 +3590,6 @@ export interface RelinkResult {
  * agree. Writes app records only; nothing is sent to the terminal. */
 export async function deviceRelinkAll(): Promise<RelinkResult> {
   return await invoke<RelinkResult>("api_device_relink_all");
-}
-
-export async function deviceLinkSubject(
-  subjectType: DeviceSubjectType,
-  subjectId: number,
-  devicePin: string
-): Promise<void> {
-  await invoke("api_device_link_subject", { subjectType, subjectId, devicePin });
-}
-
-/** Breaks the pairing. The terminal keeps its own record. */
-export async function deviceUnlinkSubject(
-  subjectType: DeviceSubjectType,
-  subjectId: number
-): Promise<void> {
-  await invoke("api_device_unlink_subject", { subjectType, subjectId });
 }
 
 /** Subject ids the terminal has confirmed holding. Invert it to find who it does not. */

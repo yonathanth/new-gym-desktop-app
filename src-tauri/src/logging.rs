@@ -40,21 +40,6 @@ impl ErrorContext {
         self
     }
 
-    pub fn with_service_id(mut self, service_id: i64) -> Self {
-        self.service_id = Some(service_id);
-        self
-    }
-
-    pub fn with_request_id(mut self, request_id: String) -> Self {
-        self.request_id = Some(request_id);
-        self
-    }
-
-    pub fn with_user_action(mut self, action: &str) -> Self {
-        self.user_action = Some(action.to_string());
-        self
-    }
-
     pub fn with_data(mut self, data: serde_json::Value) -> Self {
         self.additional_data = data;
         self
@@ -565,35 +550,6 @@ impl LogReader {
         };
         
         Ok(lines[start_idx..].join("\n"))
-    }
-
-    // Get log file sizes for performance monitoring
-    pub async fn get_log_sizes(&self) -> Result<Vec<(String, u64)>, Box<dyn std::error::Error>> {
-        let mut sizes = Vec::new();
-        
-        // Check main log files
-        let log_files = self.find_log_files("gym-app.log")?;
-        for log_file in log_files {
-            if let Ok(metadata) = log_file.metadata() {
-                let size = metadata.len();
-                if let Some(file_name) = log_file.file_name().and_then(|n| n.to_str()) {
-                    sizes.push((file_name.to_string(), size));
-                }
-            }
-        }
-        
-        // Check error log files
-        let error_log_files = self.find_log_files("gym-app-errors.log")?;
-        for error_log_file in error_log_files {
-            if let Ok(metadata) = error_log_file.metadata() {
-                let size = metadata.len();
-                if let Some(file_name) = error_log_file.file_name().and_then(|n| n.to_str()) {
-                    sizes.push((file_name.to_string(), size));
-                }
-            }
-        }
-        
-        Ok(sizes)
     }
 
     // Clean up old log files to prevent disk space issues

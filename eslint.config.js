@@ -19,5 +19,15 @@ export default tseslint.config([
       ecmaVersion: 2020,
       globals: globals.browser,
     },
+    rules: {
+      // Best-effort loads (optional counts, localStorage, stopping a reader that may
+      // already be stopped) deliberately swallow failures with an empty catch.
+      'no-empty': ['error', { allowEmptyCatch: true }],
+      // A leading underscore marks a parameter or caught error as intentionally unused.
+      '@typescript-eslint/no-unused-vars': [
+        'error',
+        { argsIgnorePattern: '^_', caughtErrorsIgnorePattern: '^_' },
+      ],
+    },
   },
 ])

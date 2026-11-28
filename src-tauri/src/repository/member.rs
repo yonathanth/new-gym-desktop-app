@@ -709,21 +709,6 @@ pub async fn list_active_member_templates(pool: &SqlitePool) -> Result<Vec<Membe
     Ok(rows)
 }
 
-pub async fn check_phone_exists(pool: &SqlitePool, phone_number: &str, exclude_id: Option<i64>) -> Result<bool, sqlx::Error> {
-    let query = match exclude_id {
-        Some(_id) => "SELECT COUNT(1) FROM member WHERE phone_number = ? AND id != ?",
-        None => "SELECT COUNT(1) FROM member WHERE phone_number = ?",
-    };
-    
-    let mut query_builder = sqlx::query_as::<_, (i64,)>(query).bind(phone_number);
-    if let Some(id) = exclude_id {
-        query_builder = query_builder.bind(id);
-    }
-    
-    let (count,) = query_builder.fetch_one(pool).await?;
-    Ok(count > 0)
-}
-
 #[derive(Debug, Clone, Serialize)]
 pub struct MemberCountsRecord {
     pub total: i64,
@@ -747,13 +732,6 @@ pub async fn get_member_counts(pool: &SqlitePool) -> Result<MemberCountsRecord, 
     .await?;
 
     Ok(MemberCountsRecord { total, active, inactive, frozen, pending })
-}
-
-pub async fn count_members_total(pool: &SqlitePool) -> Result<i64, sqlx::Error> {
-    let (count,): (i64,) = sqlx::query_as("SELECT COUNT(1) FROM member")
-        .fetch_one(pool)
-        .await?;
-    Ok(count)
 }
 
 /// Lightweight record for renewal SMS: members with subscription end and service name (active and inactive).

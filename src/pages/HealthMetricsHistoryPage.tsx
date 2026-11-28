@@ -221,8 +221,7 @@ export default function HealthMetricsHistoryPage({
         if (!alive) return;
         setError(e?.message || "Failed to load history");
       } finally {
-        if (!alive) return;
-        setLoading(false);
+        if (alive) setLoading(false);
       }
     })();
     return () => {
