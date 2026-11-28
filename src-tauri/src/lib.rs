@@ -376,6 +376,7 @@ pub fn run() {
         crate::api::device::api_device_listener_port,
         crate::api::device::api_device_host_ip,
         crate::api::device::api_device_raw_capture_start,
+        crate::api::device::api_device_pairing_open,
         crate::api::device::api_device_raw_capture_stop,
         crate::api::device::api_device_raw_capture_running,
         crate::api::device_access::api_device_enroll_request,

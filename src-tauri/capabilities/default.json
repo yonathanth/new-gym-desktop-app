@@ -9,9 +9,8 @@
     "core:default",
     "dialog:allow-open",
     "dialog:allow-save",
-    "dialog:allow-message",
     "fs:allow-read-text-file",
     "fs:allow-write-text-file",
-    "fs:write-all"
+    "fs:allow-write-file"
   ]
 }

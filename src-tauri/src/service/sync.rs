@@ -54,6 +54,21 @@ pub async fn mark_for_sync(pool: &SqlitePool, table: &str, id: i64) -> Result<()
 }
 
 /// The same website whatever the spelling: case, a trailing slash or `/api` aside.
+/// Whether the website URL keeps the API key encrypted in transit: https, or plain
+/// http only to this machine (for a local test server).
+pub fn is_secure_url(url: &str) -> bool {
+    let url = url.trim().to_ascii_lowercase();
+    if url.starts_with("https://") {
+        return true;
+    }
+    let Some(rest) = url.strip_prefix("http://") else { return false };
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host = host.rsplit_once(':').map_or(host, |(h, port)| {
+        if port.chars().all(|c| c.is_ascii_digit()) { h } else { host }
+    });
+    matches!(host, "localhost" | "127.0.0.1" | "[::1]")
+}
+
 pub fn same_site(a: &str, b: &str) -> bool {
     let norm = |s: &str| {
         let s = s.trim().trim_end_matches('/').to_lowercase();
@@ -2096,6 +2111,18 @@ impl SyncManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_https_or_local_http_counts_as_secure() {
+        assert!(is_secure_url("https://gym.example.com/api"));
+        assert!(is_secure_url(" HTTPS://gym.example.com "));
+        assert!(is_secure_url("http://localhost:4000/api"));
+        assert!(is_secure_url("http://127.0.0.1/api"));
+        assert!(!is_secure_url("http://gym.example.com/api"));
+        assert!(!is_secure_url("http://localhost.evil.com/api"));
+        assert!(!is_secure_url("ftp://gym.example.com"));
+        assert!(!is_secure_url("gym.example.com"));
+    }
 
     fn block_on<F: std::future::Future>(fut: F) -> F::Output {
         tokio::runtime::Runtime::new().expect("tokio runtime").block_on(fut)

@@ -185,13 +185,11 @@ pub(crate) static SIDECAR_CHILD: OnceCell<Arc<Mutex<Option<std::process::Child>>
 
 impl FingerprintManagerHandle {
     pub async fn spawn_and_load_templates(app: &AppHandle, repo: &RepositoryContext) {
-        // Try typical dev-mode locations first, then resources.
-        // 1) Current working dir when running tauri dev (sidecar compiled alongside main crate):
-        let mut proc = create_hidden_command("fingerprint_sidecar.exe")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn();
-        if proc.is_err() {
+        // Every attempt uses an absolute path: a bare "fingerprint_sidecar.exe" would
+        // also be looked up on PATH, where a planted copy could run instead.
+        let mut proc: std::io::Result<std::process::Child> =
+            Err(std::io::Error::new(std::io::ErrorKind::NotFound, "fingerprint_sidecar.exe"));
+        {
             // 2) src-tauri/target/debug (common during local development)
             if let Ok(debug_path) = app.path().resource_dir() {
                 let candidate = debug_path.join("..\\..\\target\\debug\\fingerprint_sidecar.exe");

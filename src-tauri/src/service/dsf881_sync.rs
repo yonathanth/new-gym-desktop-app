@@ -1176,7 +1176,7 @@ async fn drain_queue(
         let next = device_access::next_queued(&repo.pool, t.id).await.map_err(|e| e.to_string())?;
         let Some(cmd) = next else { return Ok(()) };
         let (Some(subject_type), Some(subject_id)) = (cmd.subject_type.clone(), cmd.subject_id) else {
-            let _ = device_access::complete(&repo.pool, cmd.id, -1).await;
+            let _ = device_access::complete(&repo.pool, cmd.terminal_id, cmd.id, -1).await;
             continue;
         };
 
@@ -1187,14 +1187,14 @@ async fn drain_queue(
                 .await
                 .map_err(offline_or),
             _ => {
-                let _ = device_access::complete(&repo.pool, cmd.id, -1).await;
+                let _ = device_access::complete(&repo.pool, cmd.terminal_id, cmd.id, -1).await;
                 continue;
             }
         };
 
         match result {
             Ok(()) => {
-                let _ = device_access::complete(&repo.pool, cmd.id, 0).await;
+                let _ = device_access::complete(&repo.pool, cmd.terminal_id, cmd.id, 0).await;
                 if cmd.kind == KIND_UPSERT {
                     let _ = device_access::clear_push_failures(&repo.pool, t.id, &subject_type, subject_id).await;
                 }
@@ -1209,7 +1209,7 @@ async fn drain_queue(
             Err(DeviceSyncError::Database(e)) => return Err(e),
             Err(e) => {
                 let message = e.to_string();
-                let _ = device_access::complete(&repo.pool, cmd.id, 1).await;
+                let _ = device_access::complete(&repo.pool, cmd.terminal_id, cmd.id, 1).await;
                 let failures = device_access::record_push_failure(&repo.pool, t.id, &subject_type, subject_id, &message)
                     .await
                     .unwrap_or(device_access::MAX_PUSH_FAILURES);

@@ -114,6 +114,11 @@ pub async fn api_sync_config_update(
 
     if let Some(url) = api_url {
         let cleaned = url.trim().to_string();
+        if !cleaned.is_empty() && !crate::service::sync::is_secure_url(&cleaned) {
+            return Err(ApiError::Validation(
+                "The sync API URL must start with https:// (the API key is sent with every request)".to_string(),
+            ));
+        }
         log::debug!("Updating sync API URL");
         let previous: Option<String> = sqlx::query_scalar(
             "SELECT sync_api_url FROM system_settings WHERE id = (SELECT id FROM system_settings LIMIT 1)",

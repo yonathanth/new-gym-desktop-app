@@ -1920,6 +1920,11 @@ export async function deviceRawCaptureStart(port?: number): Promise<boolean> {
   return await invoke<boolean>("api_device_raw_capture_start", { port });
 }
 
+/** Lets the next unknown terminal that connects be adopted. Returns the window in seconds. */
+export async function devicePairingOpen(): Promise<number> {
+  return await invoke<number>("api_device_pairing_open");
+}
+
 export async function deviceRawCaptureStop(): Promise<boolean> {
   return await invoke<boolean>("api_device_raw_capture_stop");
 }

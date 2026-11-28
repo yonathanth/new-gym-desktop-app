@@ -300,21 +300,30 @@ pub async fn mark_sent(pool: &SqlitePool, id: i64) -> Result<(), sqlx::Error> {
     Ok(())
 }
 
+/// Records a terminal's result for one of its commands.
+///
+/// Scoped to `terminal_id` so a device can only settle commands queued for it: a
+/// result naming another terminal's command id changes nothing and returns `None`.
 pub async fn complete(
     pool: &SqlitePool,
+    terminal_id: i64,
     id: i64,
     return_code: i64,
 ) -> Result<Option<DeviceCommandRecord>, sqlx::Error> {
     let state = if return_code == 0 { "done" } else { "failed" };
-    sqlx::query(
+    let updated = sqlx::query(
         "UPDATE device_command SET state = ?, return_code = ?, completed_at = CURRENT_TIMESTAMP, \
-         updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+         updated_at = CURRENT_TIMESTAMP WHERE id = ? AND terminal_id = ?",
     )
     .bind(state)
     .bind(return_code)
     .bind(id)
+    .bind(terminal_id)
     .execute(pool)
     .await?;
+    if updated.rows_affected() == 0 {
+        return Ok(None);
+    }
 
     sqlx::query_as::<_, DeviceCommandRecord>(&format!("{} WHERE id = ?", COMMAND_SELECT))
         .bind(id)

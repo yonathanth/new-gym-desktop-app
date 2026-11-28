@@ -495,7 +495,7 @@ mod tests {
             );
 
             // Once the terminal reports the first done, the next is released.
-            da::complete(&pool, first.id, 0).await.unwrap();
+            da::complete(&pool, first.terminal_id, first.id, 0).await.unwrap();
             let second = da::next_queued(&pool, terminal.id).await.unwrap().expect("second");
             assert_eq!(second.id, ids[1]);
         });

@@ -157,3 +157,21 @@ impl From<DeviceError> for ApiError {
         }
     }
 }
+
+/// Opens a short window in which the next unknown terminal that calls in is adopted
+/// as this gym's terminal. Returns how many seconds the window lasts.
+#[tauri::command]
+pub async fn api_device_pairing_open(svc: State<'_, ServiceContext>) -> Result<u64, ApiError> {
+    crate::api::error::require_perm(&svc, "devices.configure")?;
+    crate::service::device_push::open_pairing();
+    crate::service::audit::log(
+        &svc,
+        crate::service::audit::AREA_DEVICE,
+        "pairing_open",
+        "device_terminal",
+        0,
+        "Opened terminal pairing".to_string(),
+    )
+    .await;
+    Ok(crate::service::device_push::PAIRING_WINDOW_SECS)
+}

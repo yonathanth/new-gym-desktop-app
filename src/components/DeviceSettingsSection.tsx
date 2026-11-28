@@ -8,6 +8,7 @@ import {
   deviceHostIp,
   deviceRawCaptureStart,
   deviceRawCaptureStop,
+  devicePairingOpen,
   deviceRawCaptureRunning,
   deviceClearQueue,
   deviceSetSyncPaused,
@@ -517,13 +518,36 @@ export default function DeviceSettingsSection({
               <label className="label" style={{ margin: "0 0 6px" }}>
                 Serial number
               </label>
-              <input
-                className="input"
-                type="text"
-                placeholder="Read from the device menu"
-                value={serialNumber}
-                onChange={(e) => setSerialNumber(e.target.value)}
-              />
+              <div style={{ display: "flex", gap: 8 }}>
+                <input
+                  className="input"
+                  type="text"
+                  placeholder="Read from the device menu"
+                  value={serialNumber}
+                  onChange={(e) => setSerialNumber(e.target.value)}
+                  style={{ flex: 1, minWidth: 0 }}
+                />
+                {!serialNumber.trim() && (
+                  <button
+                    type="button"
+                    className="button ghost"
+                    style={{ whiteSpace: "nowrap" }}
+                    onClick={async () => {
+                      setError(null);
+                      try {
+                        const secs = await devicePairingOpen();
+                        onShowToast(
+                          `Pairing open for ${Math.round(secs / 60)} minutes. The next terminal that connects will be adopted.`
+                        );
+                      } catch (e) {
+                        setError(getErrorMessage(e, "Could not open pairing"));
+                      }
+                    }}
+                  >
+                    Pair terminal
+                  </button>
+                )}
+              </div>
             </div>
             <div>
               <label className="label" style={{ margin: "0 0 6px" }}>
@@ -539,8 +563,8 @@ export default function DeviceSettingsSection({
             </div>
           </div>
           <div style={{ ...HINT_STYLE, marginTop: -6 }}>
-            The serial number identifies which terminal is this gym's. Leave it blank to adopt the first
-            device that connects, then fill it in to lock the pairing.
+            The serial number identifies which terminal is this gym's. Type it in, or press Pair
+            terminal and connect the device within 5 minutes to adopt it.
           </div>
         </div>
       )}

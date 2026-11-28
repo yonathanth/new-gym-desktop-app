@@ -118,16 +118,29 @@ fn main() {
     let stdin = io::stdin();
     let mut stdout = io::stdout();
 
-    // Try to load the DLL from several likely locations (dev and bundled)
-    let mut lib = unsafe { Library::new("libzkfp.dll") }
-        .or_else(|_| unsafe { Library::new("./resources/fingerprint/libzkfp.dll") });
-    if lib.is_err() {
-        if let Ok(exe_dir) = std::env::current_exe().and_then(|p| p.parent().map(|d| d.to_path_buf()).ok_or(std::io::Error::new(std::io::ErrorKind::Other, "no exe dir"))) {
-            // When running from target\\debug, the DLL is in src-tauri\\resources
-            let candidate = exe_dir.join("..\\..\\resources\\fingerprint\\libzkfp.dll");
-            if candidate.exists() {
-                lib = unsafe { Library::new(candidate) };
-            }
+    // Load the DLL only by absolute path. A bare name or a path relative to the
+    // working directory lets Windows pick up a planted libzkfp.dll from wherever the
+    // app happened to be started.
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()));
+    let mut candidates: Vec<std::path::PathBuf> = Vec::new();
+    if let Some(dir) = &exe_dir {
+        // Bundled: this exe and fingerprint\ ship side by side in resources\.
+        candidates.push(dir.join("fingerprint").join("libzkfp.dll"));
+        candidates.push(dir.join("resources").join("fingerprint").join("libzkfp.dll"));
+        // Development: running from src-tauri\target\debug.
+        candidates.push(dir.join("..\\..\\resources\\fingerprint\\libzkfp.dll"));
+    }
+    // The ZKFinger driver installer puts a copy in System32.
+    if let Some(root) = std::env::var_os("SystemRoot") {
+        candidates.push(std::path::PathBuf::from(root).join("System32").join("libzkfp.dll"));
+    }
+    let mut lib: Result<Library, libloading::Error> = Err(libloading::Error::DlOpenUnknown);
+    for candidate in candidates.iter().filter(|c| c.exists()) {
+        lib = unsafe { Library::new(candidate) };
+        if lib.is_ok() {
+            break;
         }
     }
     if lib.is_err() {

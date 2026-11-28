@@ -21,6 +21,41 @@ use tauri::{AppHandle, Emitter};
 
 static SERVER_PORT: OnceCell<Arc<Mutex<Option<u16>>>> = OnceCell::new();
 
+/// Until when an unpaired terminal may be adopted.
+///
+/// Adopting whichever device called in first let anyone on the LAN become the door
+/// terminal by sending any serial number. Pairing now has to be opened from
+/// Settings, or the serial typed in there.
+static PAIRING_UNTIL: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+
+/// How long the Settings button leaves pairing open.
+pub const PAIRING_WINDOW_SECS: u64 = 300;
+
+/// Lets the next unknown terminal that calls in be adopted, for `PAIRING_WINDOW_SECS`.
+pub fn open_pairing() {
+    if let Ok(mut until) = PAIRING_UNTIL.lock() {
+        *until = Some(std::time::Instant::now() + std::time::Duration::from_secs(PAIRING_WINDOW_SECS));
+    }
+    device_log::info(format!(
+        "Pairing open for {} minutes: the next terminal that connects will be adopted",
+        PAIRING_WINDOW_SECS / 60
+    ));
+}
+
+/// True while pairing is open; `consume` closes it, so one press adopts one device.
+fn pairing_open(consume: bool) -> bool {
+    let Ok(mut until) = PAIRING_UNTIL.lock() else { return false };
+    let open = until.map_or(false, |t| std::time::Instant::now() < t);
+    if consume || !open {
+        *until = None;
+    }
+    open
+}
+
+/// Requests whose body is still being read at once. A slow client now holds only
+/// its own thread, and this caps how many of those can pile up.
+const MAX_IN_FLIGHT: usize = 32;
+
 /// Scans older than this are treated as a replayed backlog rather than someone
 /// standing at the door: recorded with their true timestamp, but not announced to
 /// the UI. Without this, reconnecting after a weekend fires hundreds of toasts.
@@ -133,28 +168,47 @@ pub fn start(app: &AppHandle, repo: &RepositoryContext, port: u16) {
         };
         device_log::info(format!("Listening on {} - waiting for the terminal to connect. Set the device cloud server address to this PC and the port to {}.", addr, port));
 
+        // tiny_http sets no socket timeouts, so a client that sends its body slowly
+        // used to stall every terminal behind it. Each request's body is now read on
+        // its own thread; handling still happens one request at a time, as before.
+        let handling = Arc::new(Mutex::new(()));
+        let in_flight = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         for mut request in server.incoming_requests() {
-            let url = request.url().to_string();
-            let method = request.method().as_str().to_string();
+            use std::sync::atomic::Ordering;
+            if in_flight.fetch_add(1, Ordering::SeqCst) >= MAX_IN_FLIGHT {
+                in_flight.fetch_sub(1, Ordering::SeqCst);
+                let _ = request.respond(tiny_http::Response::empty(503));
+                continue;
+            }
+            let (app, repo, handling, in_flight) =
+                (app.clone(), repo.clone(), handling.clone(), in_flight.clone());
+            std::thread::spawn(move || {
+                let url = request.url().to_string();
+                let method = request.method().as_str().to_string();
 
-            let mut body = String::new();
-            if method == "POST" {
-                use std::io::Read;
-                // Terminals upload in modest batches; the cap stops a malformed
-                // Content-Length from exhausting memory.
-                let mut limited = request.as_reader().take(8 * 1024 * 1024);
-                if let Err(e) = limited.read_to_string(&mut body) {
-                    log::warn!("PUSH: failed to read request body: {}", e);
+                let mut body = String::new();
+                if method == "POST" {
+                    use std::io::Read;
+                    // Terminals upload in modest batches; the cap stops a malformed
+                    // Content-Length from exhausting memory.
+                    let mut limited = request.as_reader().take(8 * 1024 * 1024);
+                    if let Err(e) = limited.read_to_string(&mut body) {
+                        log::warn!("PUSH: failed to read request body: {}", e);
+                    }
                 }
-            }
 
-            let response_text = handle_request(&app, &repo, &method, &url, &body);
-            let response = tiny_http::Response::from_string(response_text).with_header(
-                tiny_http::Header::from_bytes(&b"Content-Type"[..], &b"text/plain"[..]).unwrap(),
-            );
-            if let Err(e) = request.respond(response) {
-                log::warn!("PUSH: failed to respond: {}", e);
-            }
+                let response_text = {
+                    let _one_at_a_time = handling.lock().unwrap_or_else(|e| e.into_inner());
+                    handle_request(&app, &repo, &method, &url, &body)
+                };
+                let response = tiny_http::Response::from_string(response_text).with_header(
+                    tiny_http::Header::from_bytes(&b"Content-Type"[..], &b"text/plain"[..]).unwrap(),
+                );
+                if let Err(e) = request.respond(response) {
+                    log::warn!("PUSH: failed to respond: {}", e);
+                }
+                in_flight.fetch_sub(1, Ordering::SeqCst);
+            });
         }
     });
 }
@@ -255,10 +309,11 @@ fn handle_request(
 
 /// Resolves the configured terminal for an incoming serial.
 ///
-/// A blank stored serial means the terminal has not been paired yet, so the first
-/// device to call in is adopted and its serial recorded. Once a serial is stored,
-/// a different device is ignored — otherwise a neighbouring gym's terminal pointed
-/// at this PC could enrol itself into the door roster.
+/// A blank stored serial means the terminal has not been paired yet. A device that
+/// calls in then is adopted only while pairing is open (see `open_pairing`), and its
+/// serial recorded. Once a serial is stored, a different device is ignored —
+/// otherwise a neighbouring gym's terminal, or anything on the LAN sending a made-up
+/// serial, could enrol itself into the door roster.
 fn resolve_terminal(
     repo: &RepositoryContext,
     serial: &str,
@@ -284,7 +339,16 @@ fn resolve_terminal(
                     Ok(None)
                 }
             }
+            _ if !serial.is_empty() && !pairing_open(false) => {
+                device_log::heartbeat(format!(
+                    "Device SN={} is calling in but no terminal is paired. Press \"Pair terminal\" \
+                     in Settings → Access Device, or type its serial number there.",
+                    serial
+                ));
+                Ok(None)
+            }
             _ if !serial.is_empty() => {
+                pairing_open(true);
                 device_log::info(format!("Adopted device SN={} as the primary terminal", serial));
                 sqlx::query(
                     "UPDATE device_terminal SET serial_number = ?, updated_at = CURRENT_TIMESTAMP \
@@ -1329,7 +1393,7 @@ fn handle_devicecmd(
         let repo = repo.clone();
         let terminal_id = terminal.id;
         tauri::async_runtime::block_on(async move {
-            match device_access::complete(&repo.pool, id, return_code).await {
+            match device_access::complete(&repo.pool, terminal_id, id, return_code).await {
                 Ok(Some(record)) => {
                     if return_code == 0 {
                         device_log::info(format!("Command #{} ({}) accepted", id, record.kind));
