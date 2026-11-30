@@ -23,7 +23,7 @@ import {
   type GroupIndexEntry,
   isGroupPlan,
 } from "../api/tauri";
-import { formatDate, parseInputToISO, formatDateForInput } from "../utils/date";
+import { formatDate, parseInputToISO, formatDateForInput, todayLocalISO } from "../utils/date";
 import BiometricIcons from "../components/BiometricIcons";
 import { useAddonSubscriptions } from "../utils/addonSubscriptionsConfig";
 import AddonBadges, { useMemberAddonBadges } from "../components/AddonBadges";
@@ -811,7 +811,7 @@ export default function MembersPage() {
                                         setShowActivate({
                                           serviceId: full?.service_id ?? null,
                                           memberId: m.id,
-                                          date: mode === "gc" ? new Date().toISOString().slice(0, 10) : formatDateForInput(new Date(), calendar),
+                                          date: mode === "gc" ? todayLocalISO() : formatDateForInput(new Date(), calendar),
                                           paymentMethodId: "",
                                           includesTrainer: false,
                                           trainerAddOnAmount,
@@ -915,7 +915,7 @@ export default function MembersPage() {
                                     setShowReactivate({
                                       memberId: m.id,
                                       serviceId: keep?.id ?? solo[0]?.id ?? null,
-                                      date: mode === "gc" ? new Date().toISOString().slice(0, 10) : formatDateForInput(new Date(), calendar),
+                                      date: mode === "gc" ? todayLocalISO() : formatDateForInput(new Date(), calendar),
                                       services: solo,
                                       paymentMethodId: "",
                                       sendThankYouSms: smsOptions.thankYou,

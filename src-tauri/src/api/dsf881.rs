@@ -311,6 +311,43 @@ pub async fn api_dsf881_audit(
         .map_err(ApiError::from)
 }
 
+/// Removes, from one terminal, a user nobody in the app is linked to, including users
+/// added on the terminal itself. A manager's explicit action; always logged.
+#[tauri::command]
+pub async fn api_dsf881_remove_stray(
+    svc: State<'_, ServiceContext>,
+    terminal_id: i64,
+    device_pin: String,
+    name: Option<String>,
+) -> Result<(), ApiError> {
+    crate::api::error::require_perm(&svc, "devices.configure")?;
+    crate::service::dsf881_audit::remove_stray(&svc.repo, terminal_id, &device_pin)
+        .await
+        .map_err(ApiError::from)?;
+    let who = name.filter(|n| !n.trim().is_empty()).map(|n| format!(" ({})", n.trim())).unwrap_or_default();
+    crate::service::audit::log(
+        &svc,
+        crate::service::audit::AREA_DEVICE,
+        "remove_stray",
+        "device_terminal",
+        terminal_id,
+        format!("Removed terminal user {}{} not linked to anyone in the app", device_pin, who),
+    )
+    .await;
+    Ok(())
+}
+
+/// Removals from DS-F881 terminals still waiting (terminal offline, or the removal
+/// failed). Read only.
+#[tauri::command]
+pub async fn api_dsf881_pending_removals(
+    svc: State<'_, ServiceContext>,
+) -> Result<Vec<crate::service::dsf881_audit::PendingRemoval>, ApiError> {
+    crate::service::dsf881_audit::pending_removals(&svc.repo)
+        .await
+        .map_err(ApiError::from)
+}
+
 /// Removes a user ID the app issued but no longer links to anyone, from one terminal.
 #[tauri::command]
 pub async fn api_dsf881_remove_unlinked(

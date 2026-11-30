@@ -2217,6 +2217,12 @@ export interface Dsf881EnrollOutcome {
   device_pin: string;
   message: string;
   copied_to: number;
+  /** The terminal the capture ran on. */
+  terminal_id: number;
+  /** When the face or finger already belongs to another terminal user: their ID. */
+  duplicate_pin: string | null;
+  /** That user is linked to nobody in the app, so it may be removed to free the face. */
+  duplicate_removable: boolean;
 }
 
 /** Captures at a terminal and waits for the person to present (up to ~90 s). */
@@ -2260,7 +2266,8 @@ export async function dsf881ResyncSubject(subjectType: DeviceSubjectType, subjec
 }
 
 export interface Dsf881AuditRow {
-  kind: "missing" | "different" | "not_in_app";
+  /** 'other': a user the app never created (added on the terminal itself, a test, ...). */
+  kind: "missing" | "different" | "not_in_app" | "other";
   device_pin: string;
   subject_type: DeviceSubjectType | null;
   subject_id: number | null;
@@ -2284,6 +2291,30 @@ export async function dsf881Audit(terminalId: number): Promise<Dsf881AuditResult
 
 export async function dsf881RemoveUnlinked(terminalId: number, devicePin: string): Promise<void> {
   await invoke<void>("api_dsf881_remove_unlinked", { terminalId, devicePin });
+}
+
+/** Removes from one terminal a user nobody in the app is linked to, including users
+ * added on the terminal itself. Managers only; logged. */
+export async function dsf881RemoveStray(terminalId: number, devicePin: string, name?: string | null): Promise<void> {
+  await invoke<void>("api_dsf881_remove_stray", { terminalId, devicePin, name: name ?? null });
+}
+
+/** A removal from a terminal that has not happened yet (terminal offline, or it failed). */
+export interface Dsf881PendingRemoval {
+  terminal_id: number;
+  terminal_name: string;
+  device_pin: string;
+  subject_type: DeviceSubjectType | null;
+  subject_id: number | null;
+  name: string | null;
+  state: "queued" | "sent" | "failed";
+  attempts: number;
+  last_error: string | null;
+  queued_at: string;
+}
+
+export async function dsf881PendingRemovals(): Promise<Dsf881PendingRemoval[]> {
+  return await invoke<Dsf881PendingRemoval[]>("api_dsf881_pending_removals");
 }
 
 export type DeviceSubjectType = "member" | "staff";
@@ -4458,6 +4489,14 @@ export interface ActivateGroupInput extends GroupPaymentInput {
   record_payment?: boolean | null;
 }
 
+/** Starts some of a group's pending members on their own date; the rest stay in the group. */
+export interface StartGroupMembersInput extends GroupPaymentInput {
+  member_ids: number[];
+  subscription_start_date: string;
+  /** Only when the group already paid: take a further payment. */
+  record_payment?: boolean | null;
+}
+
 export interface RenewGroupInput extends GroupPaymentInput {
   service_id: number;
   member_ids: number[];
@@ -4489,14 +4528,6 @@ export async function memberGroupIndex(): Promise<GroupIndexEntry[]> {
 }
 
 export async function memberGroupCreate(input: CreateGroupInput): Promise<MemberGroupDto> {
-/** Starts some of a group's pending members on their own date; the rest stay in the group. */
-export interface StartGroupMembersInput extends GroupPaymentInput {
-  member_ids: number[];
-  subscription_start_date: string;
-  /** Only when the group already paid: take a further payment. */
-  record_payment?: boolean | null;
-}
-
   return await invoke<MemberGroupDto>("api_member_group_create", { input });
 }
 
@@ -4506,6 +4537,13 @@ export async function memberGroupRenew(groupId: number, input: RenewGroupInput):
 
 export async function memberGroupActivate(groupId: number, input: ActivateGroupInput): Promise<MemberGroupDto> {
   return await invoke<MemberGroupDto>("api_member_group_activate", { groupId, input });
+}
+
+/** Starts some of a group's pending members on their own date. A fixed group price is
+ * taken once (at registration or with the first to start); per-person shares are taken
+ * as each person starts. */
+export async function memberGroupStartMembers(groupId: number, input: StartGroupMembersInput): Promise<MemberGroupDto> {
+  return await invoke<MemberGroupDto>("api_member_group_start_members", { groupId, input });
 }
 
 /** Groups people already registered without booking a payment. Works only while a
@@ -4539,13 +4577,6 @@ export async function memberGroupAddMember(
 // Changing plan part way through a period
 
 /** How a downgrade's leftover credit is settled. Set by an admin. */
-/** Starts some of a group's pending members on their own date. A fixed group price is
- * taken once (at registration or with the first to start); per-person shares are taken
- * as each person starts. */
-export async function memberGroupStartMembers(groupId: number, input: StartGroupMembersInput): Promise<MemberGroupDto> {
-  return await invoke<MemberGroupDto>("api_member_group_start_members", { groupId, input });
-}
-
 export type DowngradeMode = "off" | "days" | "refund" | "choice";
 
 export async function planChangePolicyGet(): Promise<DowngradeMode> {

@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { dsf881SubjectPhoto, type DeviceSubjectType } from "../api/tauri";
-import { useActiveAccessDevice } from "../utils/accessDevice";
+import { CREDENTIALS_CHANGED_EVENT, useActiveAccessDevice } from "../utils/accessDevice";
 
 /**
  * Photos already fetched this session, so moving between pages does not ask the
@@ -62,6 +62,18 @@ export default function PersonPhoto({
       cancelled = true;
     };
   }, [isDsf881, subjectType, subjectId, version]);
+
+  // A face removed (or any access change made here) can mean there is no photo to
+  // show any more: forget what was fetched and ask again.
+  useEffect(() => {
+    if (!isDsf881 || !subjectId) return;
+    const onChanged = () => {
+      cache.delete(keyOf(subjectType, subjectId));
+      setVersion((v) => v + 1);
+    };
+    window.addEventListener(CREDENTIALS_CHANGED_EVENT, onChanged);
+    return () => window.removeEventListener(CREDENTIALS_CHANGED_EVENT, onChanged);
+  }, [isDsf881, subjectType, subjectId]);
 
   // A new face means the terminal may now hold a new photo.
   useEffect(() => {

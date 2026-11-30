@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import {
   dsf881Enroll,
   dsf881RemoveCredential,
+  dsf881RemoveStray,
   dsf881ResyncSubject,
   dsf881SetValue,
   dsf881SubjectAccess,
@@ -10,6 +11,7 @@ import {
   type Dsf881SubjectAccess,
   type Dsf881SubjectTerminal,
 } from "../api/tauri";
+import { useAuth } from "../AuthContext";
 import {
   CREDENTIALS_CHANGED_EVENT,
   generatePin,
@@ -154,6 +156,11 @@ export default function Dsf881AccessManager({
   const [valueDraft, setValueDraft] = useState<Record<string, string>>({});
   const [terminalId, setTerminalId] = useState<number | null>(null);
   const [resyncing, setResyncing] = useState(false);
+  // A face or finger refused because a leftover terminal user already holds it.
+  const [blocker, setBlocker] = useState<{ terminalId: number; pin: string; label: string } | null>(null);
+  const [freeing, setFreeing] = useState(false);
+  const { can } = useAuth();
+  const canFree = can("devices.configure");
   // Which capture this screen is still waiting for. Cancelling moves it on, so a late
   // answer for an abandoned capture does not overwrite what the screen now shows.
   const attempt = useRef(0);
@@ -212,6 +219,7 @@ export default function Dsf881AccessManager({
     const mine = ++attempt.current;
     setBusySlot(slot.key);
     setError(null);
+    setBlocker(null);
     setNotice(`Ask ${personName ?? "them"} to present their ${slot.label.toLowerCase()} at ${selectedTerminal.name} now.`);
     try {
       const outcome = await dsf881Enroll({
@@ -231,6 +239,9 @@ export default function Dsf881AccessManager({
       } else {
         setNotice(null);
         setError(outcome.message);
+        if (outcome.duplicate_pin && outcome.duplicate_removable) {
+          setBlocker({ terminalId: outcome.terminal_id, pin: outcome.duplicate_pin, label: slot.label.toLowerCase() });
+        }
       }
       await load();
       notifyCredentialsChanged();
@@ -240,6 +251,22 @@ export default function Dsf881AccessManager({
       setError(errText(e, `Could not register ${slot.label.toLowerCase()}`));
     } finally {
       if (attempt.current === mine) setBusySlot(null);
+    }
+  };
+
+  // Removes the leftover terminal user holding this face, so it can be registered.
+  const freeBlocker = async () => {
+    if (!blocker) return;
+    setFreeing(true);
+    try {
+      await dsf881RemoveStray(blocker.terminalId, blocker.pin);
+      setError(null);
+      setBlocker(null);
+      setNotice(`Removed the old entry (ID ${blocker.pin}) from the terminal. Register the ${blocker.label} again.`);
+    } catch (e: unknown) {
+      setError(errText(e, "Could not remove the old entry"));
+    } finally {
+      setFreeing(false);
     }
   };
 
@@ -367,6 +394,23 @@ export default function Dsf881AccessManager({
       </div>
 
       {error && <div style={{ fontSize: 12, color: "var(--c-fca5a5)", lineHeight: 1.5 }}>{error}</div>}
+      {blocker && (
+        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+          {canFree ? (
+            <button
+              className="button ghost"
+              onClick={freeBlocker}
+              disabled={freeing}
+              title="Deletes that one leftover user from the terminal. Nobody in the app is linked to it."
+              style={{ fontSize: 12, padding: "5px 12px", color: AMBER }}
+            >
+              {freeing ? "Removing..." : `Remove old entry ${blocker.pin} from the terminal`}
+            </button>
+          ) : (
+            <span style={{ fontSize: 12, color: TEXT_MUTED }}>Ask a manager to remove the old entry from the terminal.</span>
+          )}
+        </div>
+      )}
       {notice && <div style={{ fontSize: 12, color: GREEN, lineHeight: 1.5 }}>{notice}</div>}
 
       {/* One row per method, with where it is held. */}

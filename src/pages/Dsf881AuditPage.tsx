@@ -1,11 +1,15 @@
 import { useCallback, useEffect, useState } from "react";
+import { useAuth } from "../AuthContext";
 import {
   dsf881Audit,
+  dsf881PendingRemovals,
+  dsf881RemoveStray,
   dsf881RemoveUnlinked,
   dsf881ResyncSubject,
   dsf881TerminalsList,
   type Dsf881AuditResult,
   type Dsf881AuditRow,
+  type Dsf881PendingRemoval,
   type Dsf881Terminal,
 } from "../api/tauri";
 
@@ -30,6 +34,10 @@ const KIND_TITLES: Record<Dsf881AuditRow["kind"], { title: string; hint: string 
     title: "On the terminal, not in the app",
     hint: "User IDs the app created that no longer belong to anyone. Usually someone deleted while the terminal was off.",
   },
+  other: {
+    title: "Added outside the app",
+    hint: "Users the app never created: added on the terminal's own screen, an installer's test, an older system. A face held here blocks anyone else registering the same face. Remove only those you recognise as leftovers.",
+  },
 };
 
 function errText(e: unknown, fallback: string): string {
@@ -52,6 +60,24 @@ export default function Dsf881AuditPage({ onBack }: { onBack: () => void }) {
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [pending, setPending] = useState<Dsf881PendingRemoval[]>([]);
+  // Removing a user the app did not create takes a second, deliberate click.
+  const [confirmPin, setConfirmPin] = useState<string | null>(null);
+  const [otherFilter, setOtherFilter] = useState("");
+  const { can } = useAuth();
+  const canRemove = can("devices.configure");
+
+  const loadPending = useCallback(async () => {
+    try {
+      setPending(await dsf881PendingRemovals());
+    } catch {
+      setPending([]);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadPending();
+  }, [loadPending]);
 
   useEffect(() => {
     (async () => {
@@ -76,8 +102,9 @@ export default function Dsf881AuditPage({ onBack }: { onBack: () => void }) {
       setError(errText(e, "Could not read the terminal"));
     } finally {
       setChecking(false);
+      loadPending();
     }
-  }, []);
+  }, [loadPending]);
 
   useEffect(() => {
     if (terminalId !== null) check(terminalId);
@@ -98,7 +125,7 @@ export default function Dsf881AuditPage({ onBack }: { onBack: () => void }) {
 
   const resendAll = async () => {
     if (!result) return;
-    const rows = result.rows.filter((r) => r.kind !== "not_in_app");
+    const rows = result.rows.filter((r) => r.kind === "missing" || r.kind === "different");
     setBusyKey("all");
     try {
       for (const row of rows) {
@@ -128,8 +155,32 @@ export default function Dsf881AuditPage({ onBack }: { onBack: () => void }) {
     }
   };
 
-  const issues = result?.rows.length ?? 0;
-  const fixable = result?.rows.filter((r) => r.kind !== "not_in_app").length ?? 0;
+  const removeOther = async (row: Dsf881AuditRow) => {
+    if (terminalId === null) return;
+    setBusyKey(row.device_pin);
+    try {
+      await dsf881RemoveStray(terminalId, row.device_pin, row.name);
+      setResult((r) =>
+        r
+          ? { ...r, other_users: r.other_users - 1, rows: r.rows.filter((x) => x.device_pin !== row.device_pin) }
+          : r
+      );
+      setNotice(`Removed terminal user ${row.device_pin}${row.name ? ` (${row.name})` : ""}.`);
+    } catch (e: unknown) {
+      setError(errText(e, "Could not remove"));
+    } finally {
+      setBusyKey(null);
+      setConfirmPin(null);
+    }
+  };
+
+  // Users the app did not create are listed, but are not problems to fix.
+  const issues = result?.rows.filter((r) => r.kind !== "other").length ?? 0;
+  const fixable = result?.rows.filter((r) => r.kind !== "not_in_app" && r.kind !== "other").length ?? 0;
+  const term = otherFilter.trim().toLowerCase();
+  const others = (result?.rows ?? []).filter(
+    (r) => r.kind === "other" && (!term || r.name.toLowerCase().includes(term) || r.device_pin.includes(term))
+  );
 
   return (
     <div style={{ display: "grid", gap: 16, padding: 24, width: "100%", boxSizing: "border-box" }}>
@@ -186,7 +237,7 @@ export default function Dsf881AuditPage({ onBack }: { onBack: () => void }) {
               { label: "Expected here", value: result.expected },
               { label: "Matching", value: result.matching, color: "var(--c-4ade80)" },
               { label: "Need attention", value: issues, color: issues ? "var(--c-fbbf24)" : undefined },
-              { label: "Other terminal users", value: result.other_users, hint: "Not created by the app; left alone" },
+              { label: "Added outside the app", value: result.other_users, hint: "Not created by the app; listed below" },
             ].map((s) => (
               <div key={s.label} style={CARD} title={s.hint}>
                 <div style={LABEL}>{s.label}</div>
@@ -277,7 +328,130 @@ export default function Dsf881AuditPage({ onBack }: { onBack: () => void }) {
               })}
             </>
           )}
+
+          {result.other_users > 0 && (
+            <div style={{ ...CARD, display: "grid", gap: 10 }}>
+              <div style={{ display: "flex", alignItems: "flex-start", gap: 12, flexWrap: "wrap" }}>
+                <div style={{ flex: 1, minWidth: 240 }}>
+                  <div style={{ fontWeight: 600, fontSize: 14, color: "var(--c-ffffff)" }}>
+                    {KIND_TITLES.other.title} ({result.other_users})
+                  </div>
+                  <div style={{ ...LABEL, marginTop: 2 }}>{KIND_TITLES.other.hint}</div>
+                </div>
+                <input
+                  className="input"
+                  value={otherFilter}
+                  onChange={(e) => setOtherFilter(e.target.value)}
+                  placeholder="Filter by name or ID"
+                  style={{ width: 200, fontSize: 13 }}
+                />
+              </div>
+              {others.length === 0 && <div style={LABEL}>No match.</div>}
+              {others.map((row) => (
+                <div
+                  key={row.device_pin}
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 12,
+                    padding: "8px 12px",
+                    background: "var(--c-0c0c0e)",
+                    border: "1px solid var(--c-27272e)",
+                    borderRadius: 6,
+                  }}
+                >
+                  <div style={{ display: "grid", gap: 2, minWidth: 0 }}>
+                    <span style={{ fontSize: 13, fontWeight: 600, color: "var(--c-e2e8f0)" }}>
+                      {row.name || "(no name)"}
+                      <span style={{ ...LABEL, fontWeight: 400, marginLeft: 8 }}>ID {row.device_pin}</span>
+                    </span>
+                    <span style={{ fontSize: 12, color: "var(--c-94a3b8)" }}>{row.details.join(" · ")}</span>
+                  </div>
+                  <span style={{ marginLeft: "auto", display: "flex", gap: 6 }}>
+                    {!canRemove ? null : confirmPin === row.device_pin ? (
+                      <>
+                        <button
+                          className="button ghost"
+                          disabled={busyKey !== null}
+                          onClick={() => removeOther(row)}
+                          style={{ fontSize: 12, padding: "5px 12px", color: "var(--c-f87171)" }}
+                        >
+                          {busyKey === row.device_pin ? "Removing..." : "Yes, delete from terminal"}
+                        </button>
+                        <button
+                          className="button ghost"
+                          disabled={busyKey !== null}
+                          onClick={() => setConfirmPin(null)}
+                          style={{ fontSize: 12, padding: "5px 12px" }}
+                        >
+                          Keep
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        className="button ghost"
+                        disabled={busyKey !== null}
+                        onClick={() => setConfirmPin(row.device_pin)}
+                        title="Deletes this user from this terminal only. It cannot be undone."
+                        style={{ fontSize: 12, padding: "5px 12px" }}
+                      >
+                        Remove
+                      </button>
+                    )}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
         </>
+      )}
+
+      {pending.length > 0 && (
+        <div style={{ ...CARD, display: "grid", gap: 10 }}>
+          <div>
+            <div style={{ fontWeight: 600, fontSize: 14, color: "var(--c-ffffff)" }}>
+              Waiting to be removed ({pending.length})
+            </div>
+            <div style={{ ...LABEL, marginTop: 2 }}>
+              People deleted from the app who are still on a terminal: it was offline, or the removal failed. Until it
+              goes through they may still be able to get in at that terminal. Queued removals are sent when the
+              terminal is reachable.
+            </div>
+          </div>
+          {pending.map((p) => (
+            <div
+              key={`${p.terminal_id}-${p.device_pin}-${p.queued_at}`}
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 12,
+                padding: "8px 12px",
+                background: "var(--c-0c0c0e)",
+                border: "1px solid var(--c-27272e)",
+                borderRadius: 6,
+                fontSize: 13,
+              }}
+            >
+              <div style={{ display: "grid", gap: 2, minWidth: 0 }}>
+                <span style={{ fontWeight: 600, color: "var(--c-e2e8f0)" }}>
+                  {p.name ?? `Deleted ${p.subject_type ?? "person"}${p.subject_id != null ? ` #${p.subject_id}` : ""}`}
+                  <span style={{ ...LABEL, fontWeight: 400, marginLeft: 8 }}>
+                    ID {p.device_pin} · {p.terminal_name}
+                  </span>
+                </span>
+                <span style={{ fontSize: 12, color: p.state === "failed" ? "var(--c-f87171)" : "var(--c-fbbf24)" }}>
+                  {p.state === "failed"
+                    ? `Removal failed${p.last_error ? `: ${p.last_error}` : ""}`
+                    : p.state === "sent"
+                      ? "Sent, waiting for the terminal to confirm"
+                      : "Waiting for the terminal to come online"}
+                  {p.attempts > 0 ? ` · ${p.attempts} attempt${p.attempts === 1 ? "" : "s"}` : ""}
+                </span>
+              </div>
+              <span style={{ ...LABEL, marginLeft: "auto" }}>since {new Date(p.queued_at.replace(" ", "T") + (p.queued_at.includes("Z") || p.queued_at.includes("+") ? "" : "Z")).toLocaleString()}</span>
+            </div>
+          ))}
+        </div>
       )}
     </div>
   );

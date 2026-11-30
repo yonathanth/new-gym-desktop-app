@@ -423,6 +423,8 @@ pub fn run() {
         crate::api::dsf881::api_dsf881_unlock,
         crate::api::dsf881::api_dsf881_audit,
         crate::api::dsf881::api_dsf881_remove_unlinked,
+        crate::api::dsf881::api_dsf881_remove_stray,
+        crate::api::dsf881::api_dsf881_pending_removals,
         // Health Metrics
         crate::api::health_metrics::api_health_metric_create,
         crate::api::health_metrics::api_health_metric_get_history,

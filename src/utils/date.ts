@@ -10,8 +10,45 @@ function pad(num: number, len = 2) {
   return String(num).padStart(len, "0");
 }
 
-// Ethiopian calendar constants
-const ETHIOPIAN_EPOCH_JULIAN_DAY = 1724221; // Julian day number for Ethiopian epoch
+// Ethiopian calendar epoch (Amete Mihret), as a Julian day number offset.
+const JD_EPOCH_OFFSET_AMETE_MIHRET = 1723856;
+
+/**
+ * The gym's time zone. Every calendar date the app shows or reads back is taken in
+ * this zone, whatever the computer's own clock is set to: a PC left on a US time zone
+ * would otherwise show a start date saved as the 24th as the 23rd.
+ */
+export const GYM_TIME_ZONE = "Africa/Addis_Ababa";
+
+const gymDayFormat = new Intl.DateTimeFormat("en-CA", {
+  timeZone: GYM_TIME_ZONE,
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+const gymTimeFormat = new Intl.DateTimeFormat("en-GB", {
+  timeZone: GYM_TIME_ZONE,
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+  hourCycle: "h23",
+});
+
+/** The calendar day of an instant, at the gym. */
+export function gymDateParts(d: Date): { year: number; month: number; day: number } {
+  const parts = gymDayFormat.formatToParts(d);
+  const get = (t: string) => Number(parts.find((p) => p.type === t)?.value);
+  return { year: get("year"), month: get("month"), day: get("day") };
+}
+
+function gymIso(d: Date): string {
+  const p = gymDateParts(d);
+  return `${p.year}-${pad(p.month)}-${pad(p.day)}`;
+}
+
+function mod(a: number, b: number): number {
+  return ((a % b) + b) % b;
+}
 
 // Ethiopian month names
 const ETHIOPIAN_MONTHS = [
@@ -51,52 +88,30 @@ function gregorianToJulianDay(
   );
 }
 
-// Convert Julian Day Number to Ethiopian date
+// Convert Julian Day Number to Ethiopian date (exact, by 4-year cycles: 12 months of
+// 30 days and a Pagume of 5 days, or 6 in a leap year, the year before a year
+// divisible by 4).
 function julianDayToEthiopian(jd: number): {
   year: number;
   month: number;
   day: number;
 } {
-  const epochOffset = jd - ETHIOPIAN_EPOCH_JULIAN_DAY;
-
-  // Ethiopian calendar: 12 months of 30 days + Pagume (5 or 6 days)
-  const year = Math.floor(epochOffset / 365.25) + 1; // Approximate year
-  const yearStart = (year - 1) * 365 + Math.floor((year - 1) / 4);
-  const dayOfYear = epochOffset - yearStart + 1;
-
-  let month: number;
-  let day: number;
-
-  if (dayOfYear <= 360) {
-    // First 12 months (30 days each)
-    month = Math.floor((dayOfYear - 1) / 30) + 1;
-    day = ((dayOfYear - 1) % 30) + 1;
-  } else {
-    // 13th month (Pagume)
-    month = 13;
-    day = dayOfYear - 360;
-  }
-
-  return { year, month, day };
+  const era = JD_EPOCH_OFFSET_AMETE_MIHRET;
+  const r = mod(jd - era, 1461);
+  const n = mod(r, 365) + 365 * Math.floor(r / 1460);
+  const year = 4 * Math.floor((jd - era) / 1461) + Math.floor(r / 365) - Math.floor(r / 1460);
+  return { year, month: Math.floor(n / 30) + 1, day: mod(n, 30) + 1 };
 }
 
-// Convert Ethiopian date to Julian Day Number
+// Convert Ethiopian date to Julian Day Number. The earlier version counted leap days
+// as floor((year - 1) / 4), which put every date in a year divisible by 4 (2016,
+// 2020, ...) one day early.
 function ethiopianToJulianDay(
   year: number,
   month: number,
   day: number
 ): number {
-  const yearOffset = (year - 1) * 365 + Math.floor((year - 1) / 4);
-  let dayOffset: number;
-
-  if (month <= 12) {
-    dayOffset = (month - 1) * 30 + day;
-  } else {
-    // Pagume month
-    dayOffset = 360 + day;
-  }
-
-  return ETHIOPIAN_EPOCH_JULIAN_DAY + yearOffset + dayOffset - 1;
+  return JD_EPOCH_OFFSET_AMETE_MIHRET + 365 + 365 * (year - 1) + Math.floor(year / 4) + 30 * month + day - 31;
 }
 
 // Convert Julian Day Number to Gregorian date
@@ -144,17 +159,14 @@ export function getEthiopianMonthName(month: number): string {
   return ETHIOPIAN_MONTHS[month - 1] || `Month${month}`;
 }
 
-// Convert Gregorian Date to Ethiopian
+// Convert Gregorian Date to Ethiopian, taking the date as it is at the gym.
 function gregorianToEthiopian(date: Date): {
   year: number;
   month: number;
   day: number;
 } {
-  const jd = gregorianToJulianDay(
-    date.getFullYear(),
-    date.getMonth() + 1,
-    date.getDate()
-  );
+  const g = gymDateParts(date);
+  const jd = gregorianToJulianDay(g.year, g.month, g.day);
   return julianDayToEthiopian(jd);
 }
 
@@ -187,7 +199,7 @@ export function formatDate(
   }
 
   if (opts.calendar === "gc") {
-    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    return gymIso(d);
   }
 
   // Ethiopian calendar formatting
@@ -198,7 +210,7 @@ export function formatDate(
   } catch (error) {
     console.error("Ethiopian date conversion failed:", error);
     // Fallback to Gregorian
-    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    return gymIso(d);
   }
 }
 
@@ -228,7 +240,7 @@ export function formatDateForInput(
   if (Number.isNaN(d.getTime())) return "";
 
   if (opts.calendar === "gc") {
-    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    return gymIso(d);
   }
 
   try {
@@ -236,7 +248,7 @@ export function formatDateForInput(
     return `${et.year}-${pad(et.month)}-${pad(et.day)}`;
   } catch (error) {
     console.error("Ethiopian input-format conversion failed:", error);
-    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    return gymIso(d);
   }
 }
 
@@ -314,9 +326,9 @@ export function parseInputToISO(
   }
 }
 
+/** Today's date at the gym, yyyy-MM-dd (Gregorian). */
 export function todayLocalISO(): string {
-  const d = new Date();
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  return gymIso(new Date());
 }
 
 // Format date for export (PDF/CSV) - uses numeric format for Ethiopian to avoid non-ASCII characters
@@ -343,7 +355,7 @@ export function formatDateForExport(
   if (Number.isNaN(d.getTime())) return "";
 
   if (opts.calendar === "gc") {
-    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    return gymIso(d);
   }
 
   // Ethiopian calendar - use numeric-only format (yyyy-MM-dd) to avoid non-ASCII characters
@@ -352,7 +364,7 @@ export function formatDateForExport(
     return `${et.year}-${pad(et.month)}-${pad(et.day)}`;
   } catch (error) {
     console.error("Ethiopian export-format conversion failed:", error);
-    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    return gymIso(d);
   }
 }
 
@@ -371,10 +383,10 @@ export function formatDateTimeForExport(
   }
   if (Number.isNaN(d.getTime())) return "";
 
-  const time = `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  const time = gymTimeFormat.format(d);
 
   if (opts.calendar === "gc") {
-    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${time}`;
+    return `${gymIso(d)} ${time}`;
   }
 
   // Ethiopian calendar - use numeric-only format
@@ -383,7 +395,7 @@ export function formatDateTimeForExport(
     return `${et.year}-${pad(et.month)}-${pad(et.day)} ${time}`;
   } catch (error) {
     console.error("Ethiopian datetime export-format conversion failed:", error);
-    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${time}`;
+    return `${gymIso(d)} ${time}`;
   }
 }
 

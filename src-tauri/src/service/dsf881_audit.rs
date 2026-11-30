@@ -114,8 +114,9 @@ fn display_date(unix: i64) -> String {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct AuditRow {
-    /// 'missing' (app has them, terminal does not), 'different', or 'not_in_app'
-    /// (a terminal user ID the app issued but no longer knows).
+    /// 'missing' (app has them, terminal does not), 'different', 'not_in_app'
+    /// (a terminal user ID the app issued but no longer knows), or 'other' (a user the
+    /// app never created: added on the terminal itself, an installer's test, ...).
     pub kind: String,
     pub device_pin: String,
     pub subject_type: Option<String>,
@@ -134,7 +135,7 @@ pub struct AuditResult {
     /// Of those, on the terminal and matching.
     pub matching: i64,
     /// Users on the terminal that the app never issued (installer tests and the like).
-    /// Left alone.
+    /// Listed as 'other' rows; removed only when a manager asks.
     pub other_users: i64,
     pub rows: Vec<AuditRow>,
 }
@@ -232,15 +233,31 @@ pub async fn audit(repo: &RepositoryContext, terminal_id: i64) -> Result<AuditRe
             continue;
         }
         match subject_for_pin(user_id) {
-            Some((subject_type, subject_id)) => rows.push(AuditRow {
-                kind: "not_in_app".to_string(),
-                device_pin: user_id.clone(),
-                subject_type: Some(subject_type.to_string()),
-                subject_id: Some(subject_id),
-                name: device.name.clone(),
-                details: vec!["On the terminal but not linked to anyone in the app".to_string()],
-            }),
-            None => other_users += 1,
+            Some((subject_type, subject_id)) => {
+                let mut details = vec!["On the terminal but not linked to anyone in the app".to_string()];
+                details.extend(holds(device));
+                rows.push(AuditRow {
+                    kind: "not_in_app".to_string(),
+                    device_pin: user_id.clone(),
+                    subject_type: Some(subject_type.to_string()),
+                    subject_id: Some(subject_id),
+                    name: device.name.clone(),
+                    details,
+                })
+            }
+            None => {
+                other_users += 1;
+                let mut details = vec!["Not created by the app".to_string()];
+                details.extend(holds(device));
+                rows.push(AuditRow {
+                    kind: "other".to_string(),
+                    device_pin: user_id.clone(),
+                    subject_type: None,
+                    subject_id: None,
+                    name: device.name.clone(),
+                    details,
+                });
+            }
         }
     }
     rows.sort_by(|a, b| a.kind.cmp(&b.kind).then(a.name.cmp(&b.name)));
@@ -255,6 +272,100 @@ pub async fn audit(repo: &RepositoryContext, terminal_id: i64) -> Result<AuditRe
         other_users,
         rows,
     })
+}
+
+/// What a terminal user holds that can block someone else registering: a face (the
+/// terminal refuses the same face twice), fingerprints, a card.
+fn holds(device: &DeviceUser) -> Vec<String> {
+    let mut out = Vec::new();
+    if device.has_face {
+        out.push("Has a face".to_string());
+    }
+    if device.fingers > 0 {
+        out.push(format!("{} fingerprint(s)", device.fingers));
+    }
+    if let Some(card) = &device.card {
+        out.push(format!("Card {}", card));
+    }
+    out
+}
+
+/// Whether a terminal user is linked to nobody in the app on that terminal: a leftover
+/// from someone deleted, or a user added on the terminal itself.
+pub async fn is_stray(repo: &RepositoryContext, terminal_id: i64, device_pin: &str) -> bool {
+    match crate::repository::device_access::find_by_pin(&repo.pool, terminal_id, device_pin).await {
+        Ok(Some(_)) => return false,
+        Ok(None) => {}
+        // Unsure: never offer to delete someone who might be linked.
+        Err(_) => return false,
+    }
+    match subject_for_pin(device_pin) {
+        Some((subject_type, subject_id)) => matches!(
+            crate::repository::device_access::get_enrollment(&repo.pool, terminal_id, subject_type, subject_id).await,
+            Ok(None)
+        ),
+        None => true,
+    }
+}
+
+/// Removes, from one terminal, a user nobody in the app is linked to, including users
+/// the app never created (added on the terminal's own screen, an installer's test).
+/// Refuses anyone the app links, who is removed from their profile instead. Only a
+/// manager's explicit action calls this; nothing removes these users on its own.
+pub async fn remove_stray(
+    repo: &RepositoryContext,
+    terminal_id: i64,
+    device_pin: &str,
+) -> Result<(), DeviceSyncError> {
+    if device_pin.trim().is_empty() {
+        return Err(DeviceSyncError::Validation("No terminal user given".to_string()));
+    }
+    if !is_stray(repo, terminal_id, device_pin).await {
+        return Err(DeviceSyncError::Validation(
+            "That user is linked to someone in the app; remove them from their profile instead".to_string(),
+        ));
+    }
+    let terminal = crate::repository::device::get_by_id(&repo.pool, terminal_id)
+        .await?
+        .filter(|t| t.kind == crate::service::device::KIND_DSF881)
+        .ok_or_else(|| DeviceSyncError::Validation("That terminal no longer exists".to_string()))?;
+    let client = client_for(&terminal).map_err(|_| DeviceSyncError::Offline)?;
+    client.people_delete(&[device_pin.to_string()]).await.map_err(|e| match e {
+        crate::service::dsf881::Dsf881Error::Unreachable(_) | crate::service::dsf881::Dsf881Error::TimedOut => {
+            DeviceSyncError::Offline
+        }
+        other => DeviceSyncError::Validation(other.to_string()),
+    })
+}
+
+/// A removal from a terminal that has not happened yet: someone deleted from the app
+/// whose user is still on a terminal that was offline, or whose removal failed.
+#[derive(Debug, Clone, Serialize, sqlx::FromRow)]
+pub struct PendingRemoval {
+    pub terminal_id: i64,
+    pub terminal_name: String,
+    pub device_pin: String,
+    pub subject_type: Option<String>,
+    pub subject_id: Option<i64>,
+    /// Usually gone with the record that was deleted.
+    pub name: Option<String>,
+    /// 'queued', 'sent' or 'failed'
+    pub state: String,
+    pub attempts: i64,
+    pub last_error: Option<String>,
+    pub queued_at: String,
+}
+
+/// Every removal still waiting on a DS-F881 terminal, oldest first. Read only.
+pub async fn pending_removals(repo: &RepositoryContext) -> Result<Vec<PendingRemoval>, DeviceSyncError> {
+    let rows = sqlx::query_as::<_, PendingRemoval>(
+        "SELECT c.terminal_id, t.name AS terminal_name, c.payload AS device_pin, c.subject_type, c.subject_id,                 CASE c.subject_type                   WHEN 'staff' THEN (SELECT full_name FROM staff WHERE id = c.subject_id)                   ELSE (SELECT full_name FROM member WHERE id = c.subject_id) END AS name,                 c.state, c.attempts, c.last_error, CAST(c.created_at AS TEXT) AS queued_at            FROM device_command c JOIN device_terminal t ON t.id = c.terminal_id           WHERE t.kind = ? AND c.kind = ? AND c.state IN ('queued', 'sent', 'failed')           ORDER BY c.created_at, c.id",
+    )
+    .bind(crate::service::device::KIND_DSF881)
+    .bind(crate::service::dsf881_sync::KIND_DELETE)
+    .fetch_all(&repo.pool)
+    .await?;
+    Ok(rows)
 }
 
 /// Removes, from one terminal, a user ID the app issued but no longer links to
@@ -303,6 +414,15 @@ mod tests {
         assert!(u.has_face);
         assert_eq!(u.fingers, 2);
         assert_eq!(u.card, None, "card 0 means no card");
+    }
+
+    #[test]
+    fn what_a_terminal_user_holds_is_named() {
+        let device = DeviceUser {
+            user_id: "7".into(), name: "Test".into(), expiration: 0, has_face: true, fingers: 2, card: Some("55".into()),
+        };
+        assert_eq!(holds(&device), vec!["Has a face", "2 fingerprint(s)", "Card 55"]);
+        assert!(holds(&DeviceUser::default()).is_empty());
     }
 
     #[test]

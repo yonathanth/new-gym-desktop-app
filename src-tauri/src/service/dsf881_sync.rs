@@ -576,6 +576,13 @@ pub struct EnrollOutcome {
     pub message: String,
     /// Other terminals the capture was queued to.
     pub copied_to: i64,
+    /// The terminal the capture ran on.
+    pub terminal_id: i64,
+    /// When the face or finger already belongs to another terminal user: their ID.
+    pub duplicate_pin: Option<String>,
+    /// That user is a leftover nobody in the app is linked to (someone deleted, or a
+    /// user added on the terminal itself), so it may be removed to free the face.
+    pub duplicate_removable: bool,
 }
 
 /// Captures a face or fingerprint at one terminal, keeps it, and sends it to the rest.
@@ -653,6 +660,9 @@ pub async fn enroll(
         device_pin: pin.clone(),
         message,
         copied_to: 0,
+        terminal_id: target.id,
+        duplicate_pin: None,
+        duplicate_removable: false,
     };
 
     let answer = client.enroll(&pin, kind, index).await;
@@ -660,11 +670,21 @@ pub async fn enroll(
         Ok(EnrollResult::Captured) => None,
         Ok(EnrollResult::Duplicate(other)) => {
             let owner = owner_name(repo, &other).await;
-            return Ok(not_captured(format!(
-                "This {} is already registered to {}.",
+            let removable = crate::service::dsf881_audit::is_stray(repo, target.id, &other).await;
+            let hint = if removable {
+                " That entry is not linked to anyone in the app; remove it from the terminal and try again."
+            } else {
+                ""
+            };
+            let mut outcome = not_captured(format!(
+                "This {} is already registered to {}.{}",
                 label.to_lowercase(),
-                owner
-            )));
+                owner,
+                hint
+            ));
+            outcome.duplicate_pin = Some(other);
+            outcome.duplicate_removable = removable;
+            return Ok(outcome);
         }
         Ok(EnrollResult::Failed) => Some(format!(
             "{} was not captured. The terminal timed out or could not read it. Try again.",
@@ -739,6 +759,9 @@ pub async fn enroll(
             format!("{} registered at {}.", label, target.name)
         },
         copied_to,
+        terminal_id: target.id,
+        duplicate_pin: None,
+        duplicate_removable: false,
     })
 }
 
@@ -779,6 +802,24 @@ pub async fn subject_photo(
         return Err(DeviceSyncError::Validation(format!("Unknown person type '{}'", subject_type)));
     }
     if !is_active(repo).await? {
+        return Ok(None);
+    }
+    // The terminal keeps the photo it took after the face itself is removed, so only
+    // show it while the person still has a face here. Otherwise a removed face looks
+    // as if it were still registered.
+    let has_face: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM device_credential c \
+           JOIN device_enrollment e ON e.id = c.enrollment_id \
+           JOIN device_terminal t ON t.id = e.terminal_id \
+          WHERE t.kind = ? AND e.subject_type = ? AND e.subject_id = ? \
+            AND c.method = 'face' AND c.template_data IS NOT NULL)",
+    )
+    .bind(crate::service::device::KIND_DSF881)
+    .bind(subject_type)
+    .bind(subject_id)
+    .fetch_one(&repo.pool)
+    .await?;
+    if !has_face {
         return Ok(None);
     }
     let pin = pin_for(subject_type, subject_id);
@@ -1607,6 +1648,34 @@ mod tests {
                 assert_eq!(queued(&repo, t).await, vec![(KIND_DELETE.to_string(), pin.clone())]);
                 assert!(device_access::get_enrollment(&repo.pool, t, "staff", staff).await.unwrap().is_none());
             }
+        });
+    }
+
+    #[test]
+    fn strays_are_told_apart_from_linked_users_and_removals_are_listed_until_done() {
+        use crate::service::dsf881_audit::{is_stray, pending_removals, remove_stray};
+        tauri::async_runtime::block_on(async {
+            let (repo, a, _, staff) = two_terminal_gym().await;
+            queue_subject_sync(&repo, "staff", staff).await.unwrap();
+            let pin = pin_for("staff", staff);
+
+            assert!(!is_stray(&repo, a, &pin).await, "someone linked in the app is never a stray");
+            assert!(
+                remove_stray(&repo, a, &pin).await.is_err(),
+                "a linked user is refused before the terminal is even contacted"
+            );
+            assert!(is_stray(&repo, a, "12345").await, "a user the app never created");
+            assert!(is_stray(&repo, a, &pin_for("member", 4242)).await, "an app ID nobody is linked to");
+
+            assert!(pending_removals(&repo).await.unwrap().is_empty());
+            queue_subject_removal(&repo, "staff", staff).await.unwrap();
+            assert!(is_stray(&repo, a, &pin).await, "once removed in the app, what is left on the terminal is a stray");
+            let pending = pending_removals(&repo).await.unwrap();
+            assert_eq!(pending.len(), 2, "one removal per terminal");
+            assert!(pending.iter().all(|p| p.device_pin == pin && p.state == "queued"));
+
+            sqlx::query("UPDATE device_command SET state = 'done'").execute(&repo.pool).await.unwrap();
+            assert!(pending_removals(&repo).await.unwrap().is_empty(), "done removals drop off the list");
         });
     }
 

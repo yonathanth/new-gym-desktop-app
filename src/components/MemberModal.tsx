@@ -626,7 +626,9 @@ export default function MemberModal({
   }, [serviceId, services]);
 
   const defaultMembershipDates = useMemo(() => {
-    let startD = new Date();
+    // Today at the gym, as midnight UTC like every saved date. The current moment read
+    // back as UTC would be yesterday between midnight and 3 a.m.
+    let startD = new Date(`${todayLocalISO()}T00:00:00Z`);
     if (subscriptionStart) {
       const iso = parseInputToISO(subscriptionStart, calendar);
       if (iso) startD = new Date(iso);
