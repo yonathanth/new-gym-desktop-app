@@ -4,7 +4,7 @@ use super::error::ApiError;
 use crate::service::audit;
 use crate::service::member_group::{
     self as groups, ActivateGroupInput, AddMemberInput, AssignExistingInput, CreateGroupInput, GroupError,
-    GroupIndexEntry, MemberGroupDto, RenewGroupInput, StartReport, UpdateGroupInput,
+    GroupIndexEntry, MemberGroupDto, RenewGroupInput, StartMembersInput, StartReport, UpdateGroupInput,
 };
 use crate::service::ServiceContext;
 
@@ -116,6 +116,32 @@ pub async fn api_member_group_activate(
         .map_err(ApiError::from)?;
     let g = &report.group;
     let summary = format!("Activated group '{}' on {}: {}", g.name, plan(g), names(g));
+    log_start(&svc, "status_change", summary, &report).await;
+    Ok(report.group)
+}
+
+/// Starts some of a group's pending members on their own date; the rest stay in the
+/// group. Same permission as activating the whole group.
+#[tauri::command]
+pub async fn api_member_group_start_members(
+    svc: State<'_, ServiceContext>,
+    group_id: i64,
+    input: StartMembersInput,
+) -> Result<MemberGroupDto, ApiError> {
+    crate::api::error::require_perm(&svc, "groups.activate")?;
+    let ids = input.member_ids.clone();
+    let report = groups::start_members(&svc.repo, group_id, input)
+        .await
+        .map_err(ApiError::from)?;
+    let g = &report.group;
+    let who = g
+        .members
+        .iter()
+        .filter(|m| ids.contains(&m.member_id))
+        .map(|m| format!("{} (#{})", m.full_name, m.member_id))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let summary = format!("Started {} in group '{}' on {}", who, g.name, plan(g));
     log_start(&svc, "status_change", summary, &report).await;
     Ok(report.group)
 }

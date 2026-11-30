@@ -195,7 +195,7 @@ pub(crate) async fn is_group_plan(pool: &sqlx::SqlitePool, service_id: i64) -> R
 }
 
 pub(crate) const GROUP_PLAN_REFUSAL: &str =
-    "This is a group plan. Its members are registered, activated and renewed together from the Groups page.";
+    "This is a group plan. Its members are registered, started and renewed from the Groups page, where each person can start on their own day.";
 
 pub(crate) async fn validate_create_input(
     repo_ctx: &RepositoryContext,

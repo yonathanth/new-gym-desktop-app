@@ -1298,6 +1298,139 @@ mod tests {
         });
     }
 
+    /// People in one group can start on different days: whoever has not started yet
+    /// stays in the group, and the group's price is taken exactly once.
+    #[test]
+    fn group_members_can_start_on_different_days() {
+        use crate::service::member_group::{
+            self as groups, CreateGroupInput, GroupPaymentInput, NewGroupPerson, StartMembersInput,
+        };
+        use crate::service::service::{create_service, CreateServiceInput};
+
+        fn plan(name: &str, price: f64, pricing: &str) -> CreateServiceInput {
+            CreateServiceInput {
+                name: name.into(),
+                period: 30,
+                price,
+                category: "others".into(),
+                color: None,
+                description: None,
+                max_usage_count: None,
+                usage_type: "unlimited".into(),
+                status: "active".into(),
+                group_size: Some(2),
+                group_pricing: Some(pricing.into()),
+                group_open_ended: false,
+            }
+        }
+        fn no_payment() -> GroupPaymentInput {
+            GroupPaymentInput { payment_method_id: None, discount_code: None }
+        }
+        fn starting(ids: Vec<i64>, days_from_now: i64) -> StartMembersInput {
+            StartMembersInput {
+                member_ids: ids,
+                subscription_start_date: chrono::Utc::now() + chrono::Duration::days(days_from_now),
+                record_payment: None,
+                payment: no_payment(),
+            }
+        }
+
+        block_on(async {
+            let pool = memory_pool().await;
+            MIGRATOR.run(&pool).await.expect("migrations should apply");
+            let ctx = crate::repository::RepositoryContext { pool: pool.clone() };
+
+            let couple = create_service(&ctx, plan("Couple", 1000.0, "total")).await.unwrap();
+            let pair = create_service(&ctx, plan("Pair each", 500.0, "per_person")).await.unwrap();
+
+            let register = |name: &'static str, service_id: i64, paid: bool, phones: [&'static str; 2]| {
+                let ctx = ctx.clone();
+                async move {
+                    groups::create_group(&ctx, CreateGroupInput {
+                        name: name.into(),
+                        notes: None,
+                        service_id,
+                        member_ids: vec![],
+                        new_members: phones
+                            .iter()
+                            .map(|p| NewGroupPerson { full_name: format!("{} {}", name, p), phone_number: (*p).into(), email: None })
+                            .collect(),
+                        subscription_start_date: chrono::Utc::now(),
+                        registration_fee_amount: None,
+                        activate_now: false,
+                        record_payment: Some(paid),
+                        payment: no_payment(),
+                    })
+                    .await
+                    .expect("pending group")
+                    .group
+                }
+            };
+            // (payments, total) booked against a group
+            let booked = |gid: i64| {
+                let pool = pool.clone();
+                async move {
+                    sqlx::query_as::<_, (i64, f64)>(
+                        "SELECT COUNT(1), COALESCE(SUM(amount), 0.0) FROM \"transaction\" WHERE member_group_id = ?",
+                    )
+                    .bind(gid)
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap()
+                }
+            };
+            let status_of = |g: &groups::MemberGroupDto, id: i64| {
+                g.members.iter().find(|m| m.member_id == id).map(|m| m.status.clone()).unwrap_or_default()
+            };
+
+            // Fixed price, not yet paid: the first to start pays the whole price, the
+            // other starts a day later at no charge, and nobody leaves the group.
+            let g = register("Couple", couple.id, false, ["0911000101", "0911000102"]).await;
+            let (a, b) = (g.members[0].member_id, g.members[1].member_id);
+            let g1 = groups::start_members(&ctx, g.id, starting(vec![a], 0)).await.expect("first start").group;
+            assert_eq!(g1.members.len(), 2, "whoever has not started stays in the group");
+            assert_eq!(status_of(&g1, a), "active");
+            assert_eq!(status_of(&g1, b), "pending");
+            assert!(g1.paid_pending_at.is_some(), "the price now paid covers the one still waiting");
+            assert_eq!(booked(g.id).await, (1, 1000.0));
+            let g2 = groups::start_members(&ctx, g.id, starting(vec![b], 1)).await.expect("second start").group;
+            assert!(g2.members.iter().all(|m| m.status == "active"));
+            assert!(g2.paid_pending_at.is_none(), "cleared once everyone has started");
+            assert_eq!(booked(g.id).await, (1, 1000.0), "the group's price is taken once");
+            let start_a = g2.members.iter().find(|m| m.member_id == a).unwrap().subscription_start_date;
+            let start_b = g2.members.iter().find(|m| m.member_id == b).unwrap().subscription_start_date;
+            assert_eq!((start_b - start_a).num_days(), 1, "each keeps their own start date");
+
+            // Only this group's pending members can be started.
+            assert!(groups::start_members(&ctx, g.id, starting(vec![a], 0)).await.is_err(), "already active");
+            let other = register("Other", couple.id, false, ["0911000103", "0911000104"]).await;
+            assert!(
+                groups::start_members(&ctx, g.id, starting(vec![other.members[0].member_id], 0)).await.is_err(),
+                "not in this group"
+            );
+
+            // Per person, not yet paid: each pays their own share when they start.
+            let p = register("Pair", pair.id, false, ["0911000105", "0911000106"]).await;
+            let (c, d) = (p.members[0].member_id, p.members[1].member_id);
+            let p1 = groups::start_members(&ctx, p.id, starting(vec![c], 0)).await.expect("first share").group;
+            assert!(p1.paid_pending_at.is_none(), "the one still waiting has not paid");
+            assert_eq!(booked(p.id).await, (1, 500.0));
+            groups::start_members(&ctx, p.id, starting(vec![d], 2)).await.expect("second share");
+            assert_eq!(booked(p.id).await, (2, 1000.0));
+
+            // Paid at registration: nobody is charged when they start.
+            let paid = register("Paid pair", pair.id, true, ["0911000107", "0911000108"]).await;
+            let before = booked(paid.id).await;
+            assert_eq!(before, (2, 1000.0));
+            let (e, f) = (paid.members[0].member_id, paid.members[1].member_id);
+            let q1 = groups::start_members(&ctx, paid.id, starting(vec![e], 0)).await.expect("paid first").group;
+            assert!(q1.paid_pending_at.is_some());
+            let q2 = groups::start_members(&ctx, paid.id, starting(vec![f], 3)).await.expect("paid second").group;
+            assert!(q2.paid_pending_at.is_none());
+            assert_eq!(booked(paid.id).await, before, "a group that paid while pending is not charged again");
+        });
+    }
+
     /// Every table and every column survives export and import.
     ///
     /// The export reads the table list from the database itself, so this fails if a

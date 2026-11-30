@@ -243,6 +243,7 @@ pub fn run() {
       crate::api::member_group::api_member_group_remove_member,
       crate::api::member_group::api_member_group_add_member,
       crate::api::member_group::api_member_group_activate,
+      crate::api::member_group::api_member_group_start_members,
       crate::api::device_access::api_device_relink_all,
       crate::api::settings::api_settings_update_group_assign,
       crate::api::settings::api_settings_update_relink,

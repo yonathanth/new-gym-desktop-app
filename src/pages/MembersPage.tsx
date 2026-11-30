@@ -769,7 +769,25 @@ export default function MembersPage() {
 
                               {m.status === "pending" && (
                                 <>
-                                  {can("members.status") && (
+                                  {/* Someone in a group starts through the group, which
+                                      takes its price once; they can still start on their own day. */}
+                                  {groupOf.has(m.id) && can("groups.activate") && (
+                                    <MenuBtn
+                                      onClick={() => {
+                                        window.dispatchEvent(
+                                          new CustomEvent("app:navigate", {
+                                            detail: {
+                                              route: "groups",
+                                              params: { groupId: groupOf.get(m.id)!.group_id, startMemberId: m.id },
+                                            },
+                                          })
+                                        );
+                                      }}
+                                    >
+                                      Start in group
+                                    </MenuBtn>
+                                  )}
+                                  {can("members.status") && !groupOf.has(m.id) && (
                                     <MenuBtn
                                       onClick={async () => {
                                         let trainerAddOnAmount = "0";

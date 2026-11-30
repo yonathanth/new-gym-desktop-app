@@ -222,7 +222,7 @@ function App() {
       content = <MembersPage />;
       break;
     case "groups":
-      content = <GroupsPage focusGroupId={routeParams?.groupId} />;
+      content = <GroupsPage focusGroupId={routeParams?.groupId} startMemberId={routeParams?.startMemberId} />;
       break;
     case "device_reconcile":
       content = <DeviceReconcilePage onBack={() => setRoute("members")} />;

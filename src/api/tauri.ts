@@ -4489,6 +4489,14 @@ export async function memberGroupIndex(): Promise<GroupIndexEntry[]> {
 }
 
 export async function memberGroupCreate(input: CreateGroupInput): Promise<MemberGroupDto> {
+/** Starts some of a group's pending members on their own date; the rest stay in the group. */
+export interface StartGroupMembersInput extends GroupPaymentInput {
+  member_ids: number[];
+  subscription_start_date: string;
+  /** Only when the group already paid: take a further payment. */
+  record_payment?: boolean | null;
+}
+
   return await invoke<MemberGroupDto>("api_member_group_create", { input });
 }
 
@@ -4531,6 +4539,13 @@ export async function memberGroupAddMember(
 // Changing plan part way through a period
 
 /** How a downgrade's leftover credit is settled. Set by an admin. */
+/** Starts some of a group's pending members on their own date. A fixed group price is
+ * taken once (at registration or with the first to start); per-person shares are taken
+ * as each person starts. */
+export async function memberGroupStartMembers(groupId: number, input: StartGroupMembersInput): Promise<MemberGroupDto> {
+  return await invoke<MemberGroupDto>("api_member_group_start_members", { groupId, input });
+}
+
 export type DowngradeMode = "off" | "days" | "refund" | "choice";
 
 export async function planChangePolicyGet(): Promise<DowngradeMode> {

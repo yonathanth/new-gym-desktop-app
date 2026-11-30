@@ -6,6 +6,8 @@
 //!   either active at once or registered pending to be activated later;
 //! - `activate_group`: starts a group registered pending, charging it unless it paid
 //!   when it registered;
+//! - `start_members`: starts some of a group's pending members on their own day,
+//!   keeping everyone else in the group;
 //! - `renew_group`: the next period of an existing group;
 //! - `assign_existing`: for grouping people who already registered and paid before
 //!   groups existed. It moves their dates and books nothing, so it only works while a
@@ -121,6 +123,18 @@ pub struct ActivateGroupInput {
     pub subscription_start_date: DateTime<Utc>,
     /// Only consulted when the group already paid while pending: a deliberate yes
     /// takes a further payment. A group with nothing on record is always charged.
+    #[serde(default)]
+    pub record_payment: Option<bool>,
+    #[serde(flatten)]
+    pub payment: GroupPaymentInput,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct StartMembersInput {
+    /// Pending members of the group starting now. The rest stay in the group as they are.
+    pub member_ids: Vec<i64>,
+    pub subscription_start_date: DateTime<Utc>,
+    /// Only consulted when the group already paid: a deliberate yes takes a further payment.
     #[serde(default)]
     pub record_payment: Option<bool>,
     #[serde(flatten)]
@@ -1014,6 +1028,141 @@ pub async fn activate_group(
         booked.as_ref(),
         input.payment.payment_method_id,
         serde_json::json!({ "already_paid_while_pending": already_paid, "left_group": leaving }),
+    );
+    Ok(StartReport { group: g, detail })
+}
+
+/// Starts some of a group's pending members on their own date; everyone else stays in
+/// the group as they are. People in one group often start on different days.
+///
+/// Charging, so the group's price is taken exactly once:
+/// - a group that paid when it registered is not charged again (unless the desk asks);
+/// - a fixed-price group not yet paid pays the whole price when its first member starts;
+/// - a per-person group pays each share when that person starts.
+///
+/// `paid_pending_at` stays set while anyone paid for is still waiting to start, and
+/// clears when the last pending member starts.
+pub async fn start_members(
+    repo_ctx: &RepositoryContext,
+    group_id: i64,
+    input: StartMembersInput,
+) -> Result<StartReport, GroupError> {
+    let group = repo::get_group(&repo_ctx.pool, group_id).await?;
+    distinct(&input.member_ids)?;
+    if input.member_ids.is_empty() {
+        return Err(GroupError::Validation("Choose who is starting".into()));
+    }
+    let Some(service_id) = group.service_id else {
+        return Err(GroupError::Validation("This group has no plan to start on".into()));
+    };
+    let current: Vec<repo::GroupMemberRecord> = repo::members_of(&repo_ctx.pool, &[group_id])
+        .await?
+        .into_iter()
+        .filter(|m| m.left_at.is_none())
+        .collect();
+    for id in &input.member_ids {
+        if !current.iter().any(|m| m.member_id == *id) {
+            return Err(GroupError::Validation(format!("Member #{} is not in this group", id)));
+        }
+    }
+    // The plan is checked against the whole group, not just today's starters.
+    let (service, _) = group_plan(repo_ctx, service_id, current.len()).await?;
+    let start = input.subscription_start_date;
+    let end = start + chrono::Duration::days(service.period);
+    let keep: Vec<i64> = current
+        .iter()
+        .map(|m| m.member_id)
+        .filter(|id| !input.member_ids.contains(id))
+        .collect();
+    let still_pending = current
+        .iter()
+        .filter(|m| !input.member_ids.contains(&m.member_id) && m.status == "pending")
+        .count();
+
+    let per_person = service.group_pricing.as_deref() == Some("per_person");
+    let already_paid = group.paid_pending_at.is_some();
+    let charge = !already_paid || input.record_payment == Some(true);
+    if charge {
+        ensure_payment_method(repo_ctx, input.payment.payment_method_id).await?;
+    }
+
+    let undo = GroupUndo::capture(&repo_ctx.pool, Some(group_id), &input.member_ids, &[]).await?;
+    repo::start_period(
+        &repo_ctx.pool,
+        repo::StartPeriod {
+            group_id: Some(group_id),
+            name: &group.name,
+            notes: None,
+            service_id: service.id,
+            member_ids: &input.member_ids,
+            start,
+            end,
+            allowed_statuses: &["pending"],
+            status: "active",
+            keep_ids: &keep,
+        },
+    )
+    .await?;
+
+    let booked = if charge {
+        // Per person: only today's starters pay. Fixed price: the one group payment,
+        // noted against everyone in the group.
+        let everyone: Vec<i64> = current.iter().map(|m| m.member_id).collect();
+        let payers: &[i64] = if per_person { &input.member_ids } else { &everyone };
+        match book_payment(
+            repo_ctx,
+            group_id,
+            &group.name,
+            &service,
+            payers,
+            start,
+            end,
+            "Subscription",
+            &input.payment,
+            Vec::new(),
+            &AheadPeriods::new(),
+        )
+        .await
+        {
+            Ok(b) => Some(b),
+            Err(msg) => {
+                undo.apply(repo_ctx, group_id).await;
+                return Err(GroupError::Validation(msg));
+            }
+        }
+    } else {
+        None
+    };
+
+    // A fixed price now paid covers whoever has yet to start; a per-person group has
+    // no such cover unless it paid when it registered.
+    if still_pending == 0 {
+        let _ = repo::set_paid_pending(&repo_ctx.pool, group_id, false).await;
+    } else if charge && !per_person && !already_paid {
+        let _ = repo::set_paid_pending(&repo_ctx.pool, group_id, true).await;
+    }
+    after_start(repo_ctx, &input.member_ids).await;
+
+    let g = get_group(repo_ctx, group_id).await?;
+    let started: Vec<String> = g
+        .members
+        .iter()
+        .filter(|m| input.member_ids.contains(&m.member_id))
+        .map(|m| format!("{} (#{})", m.full_name, m.member_id))
+        .collect();
+    let detail = report_detail(
+        &g,
+        &service,
+        "active",
+        start,
+        end,
+        booked.as_ref(),
+        input.payment.payment_method_id,
+        serde_json::json!({
+            "started": started,
+            "still_pending": still_pending,
+            "already_paid": already_paid,
+        }),
     );
     Ok(StartReport { group: g, detail })
 }
