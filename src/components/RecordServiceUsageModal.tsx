@@ -10,8 +10,10 @@ import {
   type MemberSummaryDto,
   type PaymentMethodDto,
   type CalculateDiscountResult,
+  type ServiceUsageDto,
 } from "../api/tauri";
 import DiscountSelector from "./DiscountSelector";
+import DayPassResult from "./DayPassResult";
 import TrainerSelect from "./TrainerSelect";
 import { useCalendar } from "../CalendarContext";
 import { useMemberSearch } from "../hooks/useMemberSearch";
@@ -82,10 +84,14 @@ export default function RecordServiceUsageModal({
   const [appliedDiscount, setAppliedDiscount] = useState<CalculateDiscountResult | null>(null);
 
   const [loading, setLoading] = useState(false);
+  // Day passes just sold, shown with their door PIN before the dialog closes.
+  const [dayPasses, setDayPasses] = useState<ServiceUsageDto[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (open) {
+      // A new sale starts clean: the last visit's door pass is not shown again.
+      setDayPasses(null);
       setAppliedDiscount(null);
       // Default date to today
       setDateInput(formatDateForInput(new Date(), calendar));
@@ -210,7 +216,7 @@ export default function RecordServiceUsageModal({
     setError(null);
 
     try {
-      await serviceUsageRecordVisit({
+      const recorded = await serviceUsageRecordVisit({
         items: selectedServices.map((s) => ({ usage_service_id: s.id, quantity: quantities[s.id] || 1 })),
         customer_type: customerType,
         member_id: customerType === "member" ? selectedMemberId : null,
@@ -225,7 +231,9 @@ export default function RecordServiceUsageModal({
       });
 
       onRecorded();
-      onClose();
+      const passes = recorded.filter((r) => r.door_access || r.door_access_error);
+      if (passes.length > 0) setDayPasses(passes);
+      else onClose();
     } catch (err: any) {
       const msg =
         err?.message ||
@@ -238,6 +246,19 @@ export default function RecordServiceUsageModal({
       setLoading(false);
     }
   };
+
+  if (dayPasses)
+    return (
+      <DayPassResult
+        passes={dayPasses}
+        onClose={() => {
+          setDayPasses(null);
+          // Again on the way out: a face or finger taken here now shows in the list.
+          onRecorded();
+          onClose();
+        }}
+      />
+    );
 
   return (
     <div

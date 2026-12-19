@@ -31,6 +31,9 @@ pub struct UsageServiceDto {
     pub color: Option<String>,
     pub created_at: String,
     pub updated_at: String,
+    /// Hours a drop-in of this service opens the door. None: a Daily pass uses the
+    /// hours in Settings, anything else does not open it; 0: never opens it.
+    pub door_access_hours: Option<i64>,
 }
 
 impl From<repo::UsageServiceRecord> for UsageServiceDto {
@@ -43,6 +46,7 @@ impl From<repo::UsageServiceRecord> for UsageServiceDto {
             price: r.price,
             status: r.status,
             color: r.color,
+            door_access_hours: r.door_access_hours,
             created_at: r.created_at.to_rfc3339(),
             updated_at: r.updated_at.to_rfc3339(),
         }
@@ -56,6 +60,8 @@ pub struct CreateUsageServiceInput {
     pub description: Option<String>,
     pub price: f64,
     pub color: Option<String>,
+    #[serde(default)]
+    pub door_access_hours: Option<i64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -66,6 +72,21 @@ pub struct UpdateUsageServiceInput {
     pub price: f64,
     pub status: String,
     pub color: Option<String>,
+    #[serde(default)]
+    pub door_access_hours: Option<i64>,
+}
+
+/// Longest a drop-in may open the door: a week, for multi-day passes.
+pub const MAX_DOOR_ACCESS_HOURS: i64 = 168;
+
+fn check_door_hours(hours: Option<i64>) -> Result<(), ServiceUsageError> {
+    match hours {
+        Some(h) if !(0..=MAX_DOOR_ACCESS_HOURS).contains(&h) => Err(ServiceUsageError::Validation(format!(
+            "Door access must be between 0 and {} hours",
+            MAX_DOOR_ACCESS_HOURS
+        ))),
+        _ => Ok(()),
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -92,6 +113,12 @@ pub struct ServiceUsageDto {
     pub payment_method_name: Option<String>,
     /// The staff member's name, or the typed one.
     pub trainer_name: Option<String>,
+    /// Door access opened by a day pass just recorded (DS-F881 terminals only).
+    #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub door_access: Option<crate::service::dsf881_sync::DayPassAccess>,
+    /// Why a day pass just recorded did not open the door, when it didn't.
+    #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub door_access_error: Option<String>,
 }
 
 impl From<repo::ServiceUsageWithJoins> for ServiceUsageDto {
@@ -118,6 +145,8 @@ impl From<repo::ServiceUsageWithJoins> for ServiceUsageDto {
             service_color: r.service_color,
             payment_method_name: r.payment_method_name,
             trainer_name: r.trainer_name,
+            door_access: None,
+            door_access_error: None,
         }
     }
 }
@@ -164,6 +193,7 @@ pub async fn create_usage_service(
     if input.price < 0.0 {
         return Err(ServiceUsageError::Validation("Price cannot be negative".into()));
     }
+    check_door_hours(input.door_access_hours)?;
 
     let rec = repo::insert_usage_service(
         &repo_ctx.pool,
@@ -172,6 +202,7 @@ pub async fn create_usage_service(
         input.description.as_deref(),
         input.price,
         input.color.as_deref(),
+        input.door_access_hours,
     )
     .await?;
 
@@ -190,6 +221,7 @@ pub async fn update_usage_service(
     if input.price < 0.0 {
         return Err(ServiceUsageError::Validation("Price cannot be negative".into()));
     }
+    check_door_hours(input.door_access_hours)?;
 
     let rec = repo::update_usage_service(
         &repo_ctx.pool,
@@ -200,6 +232,7 @@ pub async fn update_usage_service(
         input.price,
         &input.status,
         input.color.as_deref(),
+        input.door_access_hours,
     )
     .await?;
 
@@ -438,7 +471,34 @@ pub async fn record_visit(
         .map(str::trim)
         .filter(|n| !n.is_empty());
 
+    // Names shown with the result. They are of rows that existed before this sale, so
+    // any connection sees them; if one cannot be read the sale still stands.
+    let payment_method_name: Option<String> = match input.payment_method_id {
+        Some(pm) => sqlx::query_scalar("SELECT name FROM payment_method WHERE id = ?")
+            .bind(pm)
+            .fetch_optional(&repo_ctx.pool)
+            .await
+            .ok()
+            .flatten(),
+        None => None,
+    };
+    let trainer_display: Option<String> = match input.trainer_staff_id {
+        Some(sid) => sqlx::query_scalar("SELECT full_name FROM staff WHERE id = ?")
+            .bind(sid)
+            .fetch_optional(&repo_ctx.pool)
+            .await
+            .ok()
+            .flatten(),
+        None => typed_trainer.map(str::to_string),
+    };
+
     // 4. Each service: its usage line and, when it costs anything, its payment.
+    //
+    // The result is built from the row the insert returned, not read back afterwards:
+    // the pool's other connections can hold an older WAL snapshot that does not have
+    // the new row yet, and that read-back failed sales that had been saved (the desk
+    // saw "no rows returned ..." and could sell the same visit twice).
+    let mut out: Vec<ServiceUsageDto> = Vec::with_capacity(lines.len());
     let mut saved_usages: Vec<i64> = Vec::new();
     let mut saved_payments: Vec<i64> = Vec::new();
     let mut failure: Option<ServiceUsageError> = None;
@@ -483,6 +543,7 @@ pub async fn record_visit(
             }
         }
 
+        let mut transaction_id = rec.transaction_id;
         if amount > 0.0 {
             let discounted = *share > 0.0;
             let tx_input = CreateTransactionInput {
@@ -512,7 +573,9 @@ pub async fn record_visit(
             match create_transaction(repo_ctx, tx_input).await {
                 Ok(tx) => {
                     saved_payments.push(tx.id);
-                    let _ = repo::update_service_usage_transaction_id(&repo_ctx.pool, rec.id, tx.id).await;
+                    if repo::update_service_usage_transaction_id(&repo_ctx.pool, rec.id, tx.id).await.is_ok() {
+                        transaction_id = Some(tx.id);
+                    }
                 }
                 Err(e) => {
                     failure = Some(ServiceUsageError::Validation(
@@ -522,6 +585,32 @@ pub async fn record_visit(
                 }
             }
         }
+
+        out.push(ServiceUsageDto {
+            id: rec.id,
+            usage_service_id: rec.usage_service_id,
+            customer_type: rec.customer_type,
+            member_id: rec.member_id,
+            customer_name: rec.customer_name,
+            customer_phone: rec.customer_phone,
+            quantity: rec.quantity,
+            unit_price: rec.unit_price,
+            total_amount: rec.total_amount,
+            payment_method_id: rec.payment_method_id,
+            payment_status: rec.payment_status,
+            usage_date: rec.usage_date.to_rfc3339(),
+            notes: rec.notes,
+            transaction_id,
+            created_at: rec.created_at.to_rfc3339(),
+            updated_at: rec.updated_at.to_rfc3339(),
+            service_name: service.name.clone(),
+            service_category: service.category.clone(),
+            service_color: service.color.clone(),
+            payment_method_name: payment_method_name.clone(),
+            trainer_name: trainer_display.clone(),
+            door_access: None,
+            door_access_error: None,
+        });
     }
 
     if let Some(e) = failure {
@@ -535,10 +624,6 @@ pub async fn record_visit(
         return Err(e);
     }
 
-    let mut out = Vec::with_capacity(saved_usages.len());
-    for id in saved_usages {
-        out.push(repo::get_service_usage_by_id(&repo_ctx.pool, id).await?.into());
-    }
     Ok(out)
 }
 

@@ -601,6 +601,154 @@ pub async fn update_transaction(
     Ok(transaction_with_joins_to_dto(rec))
 }
 
+/// The details of a record that can be put right without touching the money: how it
+/// was paid, what it counts as, and what it says. The amount and date never change
+/// here; a wrong amount or date is reversed and recorded again.
+#[derive(Debug, Deserialize)]
+pub struct CorrectDetailsInput {
+    #[serde(default)]
+    pub payment_method_id: Option<i64>,
+    #[serde(default)]
+    pub income_category_id: Option<i64>,
+    #[serde(default)]
+    pub expense_category_id: Option<i64>,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub vendor: Option<String>,
+    /// Why, kept on the record as a note.
+    pub reason: String,
+}
+
+/// Longest reason accepted, so the note it becomes stays within a note's limit.
+pub const MAX_CORRECTION_REASON: usize = 500;
+
+/// Corrects a record's details and says what changed, for the note and the log.
+/// Returns the record as it is now and a one-line description of the changes.
+pub async fn correct_details(
+    repo_ctx: &RepositoryContext,
+    id: i64,
+    input: CorrectDetailsInput,
+) -> Result<(TransactionDto, String), FinancialError> {
+    refuse_if_inventory(repo_ctx, id).await?;
+    let reason = input.reason.trim();
+    if reason.is_empty() {
+        return Err(FinancialError::Validation("Say why this record is being corrected".to_string()));
+    }
+    if reason.chars().count() > MAX_CORRECTION_REASON {
+        return Err(FinancialError::Validation(format!(
+            "Keep the reason under {} characters",
+            MAX_CORRECTION_REASON
+        )));
+    }
+    let before = get_transaction(repo_ctx, id).await?;
+    let is_income_side = matches!(before.transaction_type.as_str(), "income" | "negative_return");
+
+    // Only what actually differs is written.
+    let method = input.payment_method_id.filter(|m| Some(*m) != before.payment_method_id);
+    let income_cat = input.income_category_id.filter(|c| Some(*c) != before.income_category_id);
+    let expense_cat = input.expense_category_id.filter(|c| Some(*c) != before.expense_category_id);
+    let description = input
+        .description
+        .as_deref()
+        .map(str::trim)
+        .filter(|d| !d.is_empty() && *d != before.description.trim());
+    let vendor = input
+        .vendor
+        .as_deref()
+        .map(str::trim)
+        .filter(|v| !v.is_empty() && Some(*v) != before.vendor.as_deref().map(str::trim));
+
+    if income_cat.is_some() && !is_income_side {
+        return Err(FinancialError::Validation("An income category only goes on income".to_string()));
+    }
+    if expense_cat.is_some() && is_income_side {
+        return Err(FinancialError::Validation("An expense category only goes on expenses".to_string()));
+    }
+    if let Some(m) = method {
+        let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM payment_method WHERE id = ?)")
+            .bind(m)
+            .fetch_one(&repo_ctx.pool)
+            .await?;
+        if !exists {
+            return Err(FinancialError::Validation("That payment method no longer exists".to_string()));
+        }
+    }
+    for (cat, table) in [(income_cat, "income_category"), (expense_cat, "expense_category")] {
+        if let Some(c) = cat {
+            let exists: bool = sqlx::query_scalar(&format!("SELECT EXISTS(SELECT 1 FROM {} WHERE id = ?)", table))
+                .bind(c)
+                .fetch_one(&repo_ctx.pool)
+                .await?;
+            if !exists {
+                return Err(FinancialError::Validation("That category no longer exists".to_string()));
+            }
+        }
+    }
+    if method.is_none() && income_cat.is_none() && expense_cat.is_none() && description.is_none() && vendor.is_none() {
+        return Err(FinancialError::Validation("Nothing was changed".to_string()));
+    }
+
+    repo::update_transaction(
+        &repo_ctx.pool,
+        id,
+        None,
+        None,
+        None,
+        description,
+        None,
+        None,
+        method,
+        income_cat,
+        None,
+        None,
+        None,
+        expense_cat,
+        vendor,
+        None,
+        None,
+        None,
+    )
+    .await?;
+    let _ = crate::service::sync::mark_for_sync(&repo_ctx.pool, "transaction", id).await;
+    let after = get_transaction(repo_ctx, id).await?;
+
+    let show = |v: Option<&str>| v.filter(|s| !s.is_empty()).unwrap_or("none").to_string();
+    let mut changes = Vec::new();
+    if method.is_some() {
+        changes.push(format!(
+            "payment method {} → {}",
+            show(before.payment_method_name.as_deref()),
+            show(after.payment_method_name.as_deref())
+        ));
+    }
+    if income_cat.is_some() {
+        changes.push(format!(
+            "category {} → {}",
+            show(before.income_category_name.as_deref()),
+            show(after.income_category_name.as_deref())
+        ));
+    }
+    if expense_cat.is_some() {
+        changes.push(format!(
+            "category {} → {}",
+            show(before.expense_category_name.as_deref()),
+            show(after.expense_category_name.as_deref())
+        ));
+    }
+    if description.is_some() {
+        changes.push(format!("description \"{}\" → \"{}\"", before.description.trim(), after.description.trim()));
+    }
+    if vendor.is_some() {
+        changes.push(format!(
+            "vendor {} → {}",
+            show(before.vendor.as_deref()),
+            show(after.vendor.as_deref())
+        ));
+    }
+    Ok((after, changes.join("; ")))
+}
+
 pub async fn delete_transaction(
     repo_ctx: &RepositoryContext,
     id: i64,

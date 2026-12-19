@@ -106,6 +106,57 @@ pub async fn update_attendance_session_timeout_minutes(
     get_current(pool).await
 }
 
+/// Day passes open the door for this many hours after they are bought.
+pub const DAY_PASS_HOURS_DEFAULT: i64 = 8;
+/// The most a day pass may run: a full day.
+pub const DAY_PASS_HOURS_MAX: i64 = 24;
+
+/// How many hours a day pass opens the door for. Falls back to the default if the
+/// setting can't be read, so a hiccup never leaves a paying visitor locked out.
+pub async fn day_pass_access_hours(pool: &SqlitePool) -> i64 {
+    let _ = get_or_init(pool).await;
+    sqlx::query_scalar::<_, i64>("SELECT day_pass_access_hours FROM system_settings LIMIT 1")
+        .fetch_one(pool)
+        .await
+        .ok()
+        .filter(|h| (1..=DAY_PASS_HOURS_MAX).contains(h))
+        .unwrap_or(DAY_PASS_HOURS_DEFAULT)
+}
+
+/// Digits in a walk-in's door PIN: 4 or 6, 6 unless set otherwise.
+pub async fn day_pass_pin_length(pool: &SqlitePool) -> usize {
+    let _ = get_or_init(pool).await;
+    match sqlx::query_scalar::<_, i64>("SELECT day_pass_pin_length FROM system_settings LIMIT 1")
+        .fetch_one(pool)
+        .await
+    {
+        Ok(4) => 4,
+        _ => 6,
+    }
+}
+
+pub async fn update_day_pass_pin_length(pool: &SqlitePool, digits: i64) -> Result<(), sqlx::Error> {
+    let _ = get_or_init(pool).await?;
+    sqlx::query(
+        "UPDATE system_settings SET day_pass_pin_length = ?, updated_at = CURRENT_TIMESTAMP WHERE id = (SELECT id FROM system_settings LIMIT 1)",
+    )
+    .bind(digits)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub async fn update_day_pass_access_hours(pool: &SqlitePool, hours: i64) -> Result<(), sqlx::Error> {
+    let _ = get_or_init(pool).await?;
+    sqlx::query(
+        "UPDATE system_settings SET day_pass_access_hours = ?, updated_at = CURRENT_TIMESTAMP WHERE id = (SELECT id FROM system_settings LIMIT 1)",
+    )
+    .bind(hours)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
 pub async fn update_trainer_add_on_default_amount(
     pool: &SqlitePool,
     amount: f64,

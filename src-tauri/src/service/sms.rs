@@ -113,6 +113,85 @@ fn parse_reminder_days(json: Option<&str>) -> Vec<i64> {
     serde_json::from_str::<Vec<i64>>(s).unwrap_or_default()
 }
 
+/// Furthest ahead a renewal reminder can go: about three months, for long plans.
+pub const MAX_REMINDER_DAYS: i64 = 90;
+
+/// Reminder days as stored: within 0..=MAX_REMINDER_DAYS, sorted, no repeats.
+fn clean_reminder_days(days: Vec<i64>) -> Result<Vec<i64>, SmsError> {
+    if let Some(bad) = days.iter().find(|d| !(0..=MAX_REMINDER_DAYS).contains(*d)) {
+        return Err(SmsError::Config(format!(
+            "Reminder days must be between 0 and {} ({} is not)",
+            MAX_REMINDER_DAYS, bad
+        )));
+    }
+    let mut days = days;
+    days.sort_unstable();
+    days.dedup();
+    Ok(days)
+}
+
+/// The days a member's reminders go on: their package's own list when it has one, so
+/// a yearly plan can be reminded a month ahead and a monthly one a few days ahead;
+/// otherwise the gym-wide list.
+fn member_reminder_days(m: &MemberRenewalRecord, gym_wide: &[i64]) -> Vec<i64> {
+    let own = parse_reminder_days(m.service_reminder_days.as_deref());
+    if own.is_empty() {
+        gym_wide.to_vec()
+    } else {
+        own
+    }
+}
+
+/// One membership package and the days its renewal reminders go on.
+#[derive(Debug, Clone, Serialize)]
+pub struct ServiceReminderDaysDto {
+    pub service_id: i64,
+    pub name: String,
+    pub period_days: i64,
+    pub status: String,
+    /// None: the gym-wide days apply.
+    pub reminder_days: Option<Vec<i64>>,
+}
+
+impl From<crate::repository::sms::ServiceReminderDaysRecord> for ServiceReminderDaysDto {
+    fn from(r: crate::repository::sms::ServiceReminderDaysRecord) -> Self {
+        let days = parse_reminder_days(r.sms_reminder_days.as_deref());
+        Self {
+            service_id: r.id,
+            name: r.name,
+            period_days: r.period,
+            status: r.status,
+            reminder_days: (!days.is_empty()).then_some(days),
+        }
+    }
+}
+
+pub async fn sms_service_reminder_days_list(repo: &RepositoryContext) -> Result<Vec<ServiceReminderDaysDto>, SmsError> {
+    Ok(crate::repository::sms::list_service_reminder_days(&repo.pool)
+        .await?
+        .into_iter()
+        .map(Into::into)
+        .collect())
+}
+
+/// Sets one package's reminder days; None or an empty list goes back to the gym-wide days.
+pub async fn sms_service_reminder_days_set(
+    repo: &RepositoryContext,
+    service_id: i64,
+    days: Option<Vec<i64>>,
+) -> Result<ServiceReminderDaysDto, SmsError> {
+    let days = clean_reminder_days(days.unwrap_or_default())?;
+    let json = (!days.is_empty()).then(|| serde_json::to_string(&days).unwrap_or_else(|_| "[]".into()));
+    if !crate::repository::sms::set_service_reminder_days(&repo.pool, service_id, json.as_deref()).await? {
+        return Err(SmsError::Config(format!("Package {} not found", service_id)));
+    }
+    sms_service_reminder_days_list(repo)
+        .await?
+        .into_iter()
+        .find(|s| s.service_id == service_id)
+        .ok_or_else(|| SmsError::Config(format!("Package {} not found", service_id)))
+}
+
 pub async fn sms_config_get(repo: &RepositoryContext) -> Result<SmsConfigDto, SmsError> {
     let rec = get_sms_config(&repo.pool).await?;
     Ok(SmsConfigDto {
@@ -144,9 +223,7 @@ pub struct SmsConfigInput {
 }
 
 pub async fn sms_config_update(repo: &RepositoryContext, input: SmsConfigInput) -> Result<(), SmsError> {
-    let mut days: Vec<i64> = input.reminder_days.into_iter().filter(|d| (0..=60).contains(d)).collect();
-    days.sort_unstable();
-    days.dedup();
+    let days = clean_reminder_days(input.reminder_days)?;
     if input.auto_send_enabled && days.is_empty() {
         return Err(SmsError::Config("Enter at least one number of days before expiry for renewal reminders".into()));
     }
@@ -549,20 +626,19 @@ pub async fn sms_renewal_candidates(
     repo: &RepositoryContext,
     reminder_days_list: Option<Vec<i64>>,
 ) -> Result<Vec<RenewalCandidateDto>, SmsError> {
+    // The gym-wide days (or the ones being tried out in Settings); a package with days
+    // of its own uses those instead.
     let days_list = match reminder_days_list {
         Some(list) => list,
         None => parse_reminder_days(get_sms_config(&repo.pool).await?.sms_reminder_days.as_deref()),
     };
-    if days_list.is_empty() {
-        return Ok(vec![]);
-    }
     let today = Local::now().date_naive();
     let members = crate::repository::member::list_active_members_for_renewal(&repo.pool).await?;
     Ok(members
         .into_iter()
         .filter_map(|m| {
             let remaining = days_left(m.subscription_end_date, today);
-            days_list.contains(&remaining).then(|| RenewalCandidateDto {
+            member_reminder_days(&m, &days_list).contains(&remaining).then(|| RenewalCandidateDto {
                 id: m.id,
                 full_name: m.full_name,
                 phone_number: m.phone_number,
@@ -587,7 +663,8 @@ pub async fn sms_send_renewal_to_members(
     let (mut sent, mut failed) = (0usize, 0usize);
     for m in all.iter().filter(|m| member_ids.contains(&m.id)) {
         let remaining = days_left(m.subscription_end_date, today);
-        if !days_list.is_empty() && !days_list.contains(&remaining) {
+        let due_days = member_reminder_days(m, &days_list);
+        if !due_days.is_empty() && !due_days.contains(&remaining) {
             continue;
         }
         let msg = renewal_message(config.sms_renewal_template.as_deref(), m, remaining);
@@ -814,6 +891,55 @@ mod tests {
         for bad in ["", "12345", "0111234567", "09112345678"] {
             assert!(normalize_phone(bad).is_err(), "{}", bad);
         }
+    }
+
+    #[test]
+    fn a_package_with_its_own_reminder_days_uses_them_and_the_rest_use_the_gym_wide_ones() {
+        let member = |days: Option<&str>| MemberRenewalRecord {
+            id: 1,
+            full_name: "Abebe".into(),
+            phone_number: "0911234567".into(),
+            subscription_end_date: Utc::now(),
+            service_name: Some("Plan".into()),
+            service_reminder_days: days.map(str::to_string),
+        };
+        let gym_wide = [3, 1];
+        assert_eq!(member_reminder_days(&member(Some("[30,7]")), &gym_wide), vec![30, 7], "yearly: its own");
+        assert_eq!(member_reminder_days(&member(None), &gym_wide), vec![3, 1], "no days of its own");
+        assert_eq!(member_reminder_days(&member(Some("[]")), &gym_wide), vec![3, 1], "an empty list is none");
+        assert_eq!(member_reminder_days(&member(Some("not json")), &gym_wide), vec![3, 1], "unreadable is none");
+    }
+
+    #[test]
+    fn reminder_days_are_kept_in_range_sorted_and_once() {
+        assert_eq!(clean_reminder_days(vec![30, 7, 30, 0]).unwrap(), vec![0, 7, 30]);
+        assert_eq!(clean_reminder_days(vec![90]).unwrap(), vec![90], "three months is allowed");
+        assert!(clean_reminder_days(vec![91]).is_err());
+        assert!(clean_reminder_days(vec![-1]).is_err());
+    }
+
+    #[test]
+    fn package_reminder_days_are_stored_per_package_and_cleared_back_to_the_gym_wide_ones() {
+        tauri::async_runtime::block_on(async {
+            let pool = crate::db::test_pool().await;
+            let repo = RepositoryContext { pool: pool.clone() };
+            sqlx::query(
+                "INSERT INTO service (id, name, period, price, category, usage_type, status)
+                 VALUES (1, 'Monthly', 30, 1000, 'gym', 'unlimited', 'active'),
+                        (2, 'Yearly', 365, 10000, 'gym', 'unlimited', 'active')",
+            )
+            .execute(&pool)
+            .await
+            .unwrap();
+            let yearly = sms_service_reminder_days_set(&repo, 2, Some(vec![7, 30])).await.unwrap();
+            assert_eq!(yearly.reminder_days, Some(vec![7, 30]));
+            let all = sms_service_reminder_days_list(&repo).await.unwrap();
+            assert_eq!(all.iter().find(|s| s.service_id == 1).unwrap().reminder_days, None, "monthly untouched");
+            let cleared = sms_service_reminder_days_set(&repo, 2, Some(vec![])).await.unwrap();
+            assert_eq!(cleared.reminder_days, None, "back to the gym-wide days");
+            assert!(sms_service_reminder_days_set(&repo, 99, Some(vec![3])).await.is_err(), "no such package");
+            assert!(sms_service_reminder_days_set(&repo, 1, Some(vec![120])).await.is_err(), "too far ahead");
+        });
     }
 
     #[test]

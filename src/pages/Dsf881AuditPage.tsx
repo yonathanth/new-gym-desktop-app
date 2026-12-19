@@ -295,7 +295,7 @@ export default function Dsf881AuditPage({ onBack }: { onBack: () => void }) {
                           <span style={{ fontSize: 13, fontWeight: 600, color: "var(--c-e2e8f0)" }}>
                             {row.name || "(no name)"}
                             <span style={{ ...LABEL, fontWeight: 400, marginLeft: 8 }}>
-                              {row.subject_type ?? "user"} · ID {row.device_pin}
+                              {row.subject_type === "day_pass" ? "day pass" : row.subject_type ?? "user"} · ID {row.device_pin}
                             </span>
                           </span>
                           <span style={{ fontSize: 12, color: "var(--c-fbbf24)" }}>{row.details.join(" · ")}</span>
@@ -434,7 +434,7 @@ export default function Dsf881AuditPage({ onBack }: { onBack: () => void }) {
             >
               <div style={{ display: "grid", gap: 2, minWidth: 0 }}>
                 <span style={{ fontWeight: 600, color: "var(--c-e2e8f0)" }}>
-                  {p.name ?? `Deleted ${p.subject_type ?? "person"}${p.subject_id != null ? ` #${p.subject_id}` : ""}`}
+                  {p.name ?? `${p.subject_type === "day_pass" ? "Expired day pass" : `Deleted ${p.subject_type ?? "person"}`}${p.subject_id != null ? ` #${p.subject_id}` : ""}`}
                   <span style={{ ...LABEL, fontWeight: 400, marginLeft: 8 }}>
                     ID {p.device_pin} · {p.terminal_name}
                   </span>

@@ -11,6 +11,7 @@ import {
   type SmsConfigDto,
 } from "../api/tauri";
 import SmsLengthHint from "./SmsLengthHint";
+import PackageReminderDays from "./PackageReminderDays";
 
 /**
  * Every kind of SMS the app sends, switched on or off in one place.
@@ -350,7 +351,8 @@ export default function SmsSettingsSection({
               placeholder="7, 3, 0"
               style={{ ...inputStyle, maxWidth: 220 }}
             />
-            <p style={hint}>Separate with commas; 0 is the last day.</p>
+            <p style={hint}>Separate with commas; 0 is the last day. Packages can set their own below.</p>
+            <PackageReminderDays gymWide={reminderDaysText} onShowToast={onShowToast} />
           </div>
         </MessageRow>
 

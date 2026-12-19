@@ -359,7 +359,7 @@ pub struct PendingRemoval {
 /// Every removal still waiting on a DS-F881 terminal, oldest first. Read only.
 pub async fn pending_removals(repo: &RepositoryContext) -> Result<Vec<PendingRemoval>, DeviceSyncError> {
     let rows = sqlx::query_as::<_, PendingRemoval>(
-        "SELECT c.terminal_id, t.name AS terminal_name, c.payload AS device_pin, c.subject_type, c.subject_id,                 CASE c.subject_type                   WHEN 'staff' THEN (SELECT full_name FROM staff WHERE id = c.subject_id)                   ELSE (SELECT full_name FROM member WHERE id = c.subject_id) END AS name,                 c.state, c.attempts, c.last_error, CAST(c.created_at AS TEXT) AS queued_at            FROM device_command c JOIN device_terminal t ON t.id = c.terminal_id           WHERE t.kind = ? AND c.kind = ? AND c.state IN ('queued', 'sent', 'failed')           ORDER BY c.created_at, c.id",
+        "SELECT c.terminal_id, t.name AS terminal_name, c.payload AS device_pin, c.subject_type, c.subject_id,                 CASE c.subject_type                   WHEN 'staff' THEN (SELECT full_name FROM staff WHERE id = c.subject_id) WHEN 'day_pass' THEN (SELECT 'Day pass ' || customer_name FROM service_usage WHERE id = c.subject_id)                   ELSE (SELECT full_name FROM member WHERE id = c.subject_id) END AS name,                 c.state, c.attempts, c.last_error, CAST(c.created_at AS TEXT) AS queued_at            FROM device_command c JOIN device_terminal t ON t.id = c.terminal_id           WHERE t.kind = ? AND c.kind = ? AND c.state IN ('queued', 'sent', 'failed')           ORDER BY c.created_at, c.id",
     )
     .bind(crate::service::device::KIND_DSF881)
     .bind(crate::service::dsf881_sync::KIND_DELETE)

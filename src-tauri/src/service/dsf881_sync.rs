@@ -21,7 +21,8 @@ use crate::repository::device_access::{self, NewCommand, CLASS_DURABLE};
 use crate::repository::RepositoryContext;
 use crate::service::device::KIND_DSF881;
 use crate::service::device_policy::DeviceUserState;
-use crate::service::device_sync::{access_state_for, DeviceSyncError, SUBJECT_STAFF};
+use crate::service::device_policy::AccessReason;
+use crate::service::device_sync::{access_state_for, DeviceSyncError, SUBJECT_DAY_PASS, SUBJECT_STAFF};
 use crate::service::dsf881::{
     Dsf881Client, Dsf881Error, DoorCommand, EnrollKind, EnrollResult, MAX_FINGER_INDEX,
 };
@@ -40,6 +41,15 @@ use tauri::{AppHandle, Emitter};
 pub const MEMBER_PIN_OFFSET: i64 = 100_000_000;
 /// Staff sit above members, matching the offset the SenseFace uses.
 pub const STAFF_PIN_OFFSET: i64 = crate::service::device_policy::STAFF_PIN_OFFSET;
+/// Day passes sit between members and staff, by the id of the drop-in they were bought on.
+pub const DAY_PASS_PIN_OFFSET: i64 = 500_000_000;
+
+/// The gym's clock, for "end of the day": Addis Ababa, UTC+3 all year (no daylight
+/// saving). Fixed here rather than taken from the computer, which may be set to
+/// another zone; terminals compare the expiry by the instant, so it must be right.
+fn gym_offset() -> chrono::FixedOffset {
+    chrono::FixedOffset::east_opt(3 * 3600).expect("UTC+3 is a valid offset")
+}
 
 /// What the terminal itself shows for "no expiry": 2099-12-31 23:59.
 const NO_EXPIRY: i64 = 4_102_415_940;
@@ -48,6 +58,8 @@ const NO_EXPIRY: i64 = 4_102_415_940;
 const BLOCKED_EXPIRY: i64 = 946_771_200;
 
 const WORKER_INTERVAL: Duration = Duration::from_secs(3);
+/// How often expired day passes are taken off the terminals.
+const CLEANUP_INTERVAL: Duration = Duration::from_secs(15 * 60);
 /// Commands sent to one terminal per worker pass, so one busy terminal cannot hold
 /// up scan collection on the others.
 const COMMANDS_PER_PASS: usize = 10;
@@ -70,6 +82,7 @@ pub const KIND_DELETE: &str = "user_delete";
 pub fn pin_for(subject_type: &str, subject_id: i64) -> String {
     match subject_type {
         SUBJECT_STAFF => (STAFF_PIN_OFFSET + subject_id).to_string(),
+        SUBJECT_DAY_PASS => (DAY_PASS_PIN_OFFSET + subject_id).to_string(),
         _ => (MEMBER_PIN_OFFSET + subject_id).to_string(),
     }
 }
@@ -79,6 +92,8 @@ pub fn subject_for_pin(pin: &str) -> Option<(&'static str, i64)> {
     let n: i64 = pin.trim().parse().ok()?;
     if n > STAFF_PIN_OFFSET {
         Some((SUBJECT_STAFF, n - STAFF_PIN_OFFSET))
+    } else if n > DAY_PASS_PIN_OFFSET {
+        Some((SUBJECT_DAY_PASS, n - DAY_PASS_PIN_OFFSET))
     } else if n > MEMBER_PIN_OFFSET {
         Some(("member", n - MEMBER_PIN_OFFSET))
     } else {
@@ -90,16 +105,23 @@ pub fn subject_for_pin(pin: &str) -> Option<(&'static str, i64)> {
 
 /// The `ExpirationDate` (unix seconds) for an access decision.
 ///
-/// Matches the SenseFace: access runs to the end of the expiry day, in this
-/// computer's time zone, which is the zone the terminal is set to as well.
+/// Matches the SenseFace: access runs to the end of the expiry day at the gym
+/// (Addis Ababa time, whatever this computer's clock is set to). A day pass instead
+/// ends at its exact time.
 pub fn expiration_for(state: &DeviceUserState, now: DateTime<Utc>) -> i64 {
     let end_of_day = |t: DateTime<Utc>| -> i64 {
-        chrono::Local
-            .with_ymd_and_hms(t.year(), t.month(), t.day(), 23, 59, 59)
+        let local = t.with_timezone(&gym_offset());
+        gym_offset()
+            .with_ymd_and_hms(local.year(), local.month(), local.day(), 23, 59, 59)
             .single()
             .map(|d| d.timestamp())
             .unwrap_or_else(|| t.timestamp())
     };
+    if state.reason == AccessReason::DayPass {
+        if let Some(until) = state.valid_to {
+            return if state.enabled { until.timestamp() } else { until.timestamp().min(now.timestamp() - 1) };
+        }
+    }
     if state.enabled {
         return state.valid_to.map(end_of_day).unwrap_or(NO_EXPIRY);
     }
@@ -328,14 +350,22 @@ pub async fn queue_subject_removal(
 /// Removes terminal links for people no longer in the app, and tells the terminals.
 /// Catches anyone deleted by a path that skipped [`queue_subject_removal`].
 pub async fn purge_orphans(repo: &RepositoryContext) -> Result<i64, DeviceSyncError> {
-    let orphans: Vec<(i64, i64, String, i64, String)> = sqlx::query_as(
+    let orphans: Vec<(i64, i64, String, i64, String)> = sqlx::query_as(&format!(
         "SELECT e.id, e.terminal_id, e.subject_type, e.subject_id, e.device_pin \
            FROM device_enrollment e JOIN device_terminal t ON t.id = e.terminal_id \
           WHERE t.kind = ? \
             AND NOT ((e.subject_type = 'member' AND EXISTS(SELECT 1 FROM member m WHERE m.id = e.subject_id)) \
-                  OR (e.subject_type = 'staff' AND EXISTS(SELECT 1 FROM staff s WHERE s.id = e.subject_id)))",
-    )
+                  OR (e.subject_type = 'staff' AND EXISTS(SELECT 1 FROM staff s WHERE s.id = e.subject_id)) \
+                  OR (e.subject_type = 'day_pass' AND EXISTS(SELECT 1 FROM service_usage su \
+                        JOIN usage_service us ON us.id = su.usage_service_id \
+                        WHERE su.id = e.subject_id AND {h} IS NOT NULL \
+                          AND datetime(su.created_at, '+' || {h} || ' hours') > datetime('now'))))",
+        h = crate::service::device_sync::door_hours_sql()
+    ))
     .bind(KIND_DSF881)
+    // A pass that has run out goes too, with the face or fingerprint taken for it: the
+    // terminal already refuses it by its expiry, and this keeps visitors' biometrics
+    // and the terminal's user list from piling up.
     .fetch_all(&repo.pool)
     .await?;
 
@@ -545,6 +575,130 @@ pub async fn set_value_credential(
     }
     queue_subject_sync(repo, subject_type, subject_id).await?;
     Ok(pin)
+}
+
+/// Door access given with a day pass.
+#[derive(Debug, Clone, Serialize)]
+pub struct DayPassAccess {
+    /// The PIN a walk-in types at the door. None for a member, who uses their own face,
+    /// fingerprint or card.
+    pub pin: Option<String>,
+    pub until: DateTime<Utc>,
+}
+
+/// Opens the door for a drop-in just bought whose service opens it (its own hours, or a
+/// Daily pass with the hours in Settings): a walk-in gets a temporary terminal user with
+/// a PIN of their own as a backup, and the desk can then capture their face or
+/// fingerprint onto the same user ([`enroll`] with [`SUBJECT_DAY_PASS`]); a member's
+/// own access is opened. Both run until that many hours after purchase, enforced by
+/// each terminal's own clock. Anything else, or a gym without DS-F881 terminals, gets
+/// nothing.
+pub async fn issue_day_pass(
+    repo: &RepositoryContext,
+    usage_id: i64,
+) -> Result<Option<DayPassAccess>, DeviceSyncError> {
+    if !is_selected(repo).await? {
+        return Ok(None);
+    }
+    let row: Option<(String, Option<i64>)> =
+        sqlx::query_as("SELECT customer_type, member_id FROM service_usage WHERE id = ?")
+            .bind(usage_id)
+            .fetch_optional(&repo.pool)
+            .await?;
+    let Some((customer_type, member_id)) = row else {
+        return Ok(None);
+    };
+    let Some(until) = crate::service::device_sync::usage_door_until(repo, usage_id).await? else {
+        return Ok(None);
+    };
+
+    if customer_type == "member" {
+        if let Some(id) = member_id {
+            queue_subject_sync(repo, "member", id).await?;
+        }
+        return Ok(Some(DayPassAccess { pin: None, until }));
+    }
+
+    let pin = unused_pin(repo).await?;
+    set_value_credential(repo, SUBJECT_DAY_PASS, usage_id, "password", &pin).await?;
+    Ok(Some(DayPassAccess { pin: Some(pin), until }))
+}
+
+/// The door access of a day pass already sold, to show it again after its first screen
+/// was closed: a walk-in's PIN as issued (or a new one, when it never got one) and the
+/// end time. None when the gym runs no DS-F881 terminals or the drop-in opens no door.
+pub async fn day_pass_access(
+    repo: &RepositoryContext,
+    usage_id: i64,
+) -> Result<Option<DayPassAccess>, DeviceSyncError> {
+    if !is_selected(repo).await? {
+        return Ok(None);
+    }
+    let customer_type: Option<String> = sqlx::query_scalar("SELECT customer_type FROM service_usage WHERE id = ?")
+        .bind(usage_id)
+        .fetch_optional(&repo.pool)
+        .await?;
+    let Some(customer_type) = customer_type else {
+        return Err(DeviceSyncError::Validation("That drop-in no longer exists".to_string()));
+    };
+    let Some(until) = crate::service::device_sync::usage_door_until(repo, usage_id).await? else {
+        return Ok(None);
+    };
+    if until <= Utc::now() {
+        return Err(DeviceSyncError::Validation("This door pass has already ended".to_string()));
+    }
+    if customer_type == "member" {
+        return Ok(Some(DayPassAccess { pin: None, until }));
+    }
+    let pin: Option<String> = sqlx::query_scalar(
+        "SELECT c.value FROM device_credential c JOIN device_enrollment e ON e.id = c.enrollment_id \
+          WHERE e.subject_type = ? AND e.subject_id = ? AND c.method = 'password' \
+            AND c.value IS NOT NULL AND c.value <> '' \
+          ORDER BY c.id LIMIT 1",
+    )
+    .bind(SUBJECT_DAY_PASS)
+    .bind(usage_id)
+    .fetch_optional(&repo.pool)
+    .await?;
+    match pin {
+        Some(pin) => Ok(Some(DayPassAccess { pin: Some(pin), until })),
+        None => issue_day_pass(repo, usage_id).await,
+    }
+}
+
+/// How many hours a drop-in service opens the door, None when it opens none. Read from
+/// the service, so it needs nothing of a sale just made.
+pub async fn service_door_hours(repo: &RepositoryContext, usage_service_id: i64) -> Result<Option<i64>, sqlx::Error> {
+    let hours: Option<Option<i64>> = sqlx::query_scalar(&format!(
+        "SELECT {} FROM usage_service us WHERE us.id = ?",
+        crate::service::device_sync::door_hours_sql()
+    ))
+    .bind(usage_service_id)
+    .fetch_optional(&repo.pool)
+    .await?;
+    Ok(hours.flatten())
+}
+
+/// A random PIN, of the length set in Settings (4 or 6 digits), that no one else on
+/// the terminals holds. It never starts with 0, in case a keypad drops it.
+async fn unused_pin(repo: &RepositoryContext) -> Result<String, DeviceSyncError> {
+    let digits = crate::repository::settings::day_pass_pin_length(&repo.pool).await as u32;
+    let low = 10u128.pow(digits - 1);
+    let span = 10u128.pow(digits) - low;
+    for _ in 0..50 {
+        let n = low + uuid::Uuid::new_v4().as_u128() % span;
+        let pin = n.to_string();
+        let taken: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM device_credential WHERE method = 'password' AND value = ?)",
+        )
+        .bind(&pin)
+        .fetch_one(&repo.pool)
+        .await?;
+        if !taken {
+            return Ok(pin);
+        }
+    }
+    Err(DeviceSyncError::Validation("Could not find a free PIN; try again".to_string()))
 }
 
 /// Removes one access method from every terminal.
@@ -864,6 +1018,8 @@ async fn owner_name(repo: &RepositoryContext, pin: &str) -> String {
     };
     let sql = if subject_type == SUBJECT_STAFF {
         "SELECT full_name FROM staff WHERE id = ?"
+    } else if subject_type == SUBJECT_DAY_PASS {
+        "SELECT 'day-pass visitor ' || customer_name FROM service_usage WHERE id = ?"
     } else {
         "SELECT full_name FROM member WHERE id = ?"
     };
@@ -1127,9 +1283,18 @@ pub fn start_worker(app: &AppHandle, repo: &RepositoryContext) {
     let repo = repo.clone();
     tauri::async_runtime::spawn(async move {
         crate::service::device_log::info("DS-F881: sync worker started");
+        let mut last_cleanup: Option<std::time::Instant> = None;
         loop {
             if let Err(e) = run_pass(&app, &repo).await {
                 log::warn!("DS-F881 pass failed: {}", e);
+            }
+            // Expired day passes (and anyone deleted by a path that skipped the queue)
+            // leave the terminals every quarter of an hour.
+            if last_cleanup.map_or(true, |t| t.elapsed() >= CLEANUP_INTERVAL) {
+                last_cleanup = Some(std::time::Instant::now());
+                if let Err(e) = purge_orphans(&repo).await {
+                    log::debug!("DS-F881 clean-up skipped: {}", e);
+                }
             }
             tokio::time::sleep(WORKER_INTERVAL).await;
         }
@@ -1430,6 +1595,8 @@ async fn record_scan(app: &AppHandle, repo: &RepositoryContext, t: &DeviceTermin
         Some((SUBJECT_STAFF, staff_id)) => {
             crate::service::device_push::record_staff(app, repo, staff_id, is_live).await;
         }
+        // A day-pass visitor is not a member: the door event above is the record.
+        Some((SUBJECT_DAY_PASS, _)) => {}
         Some((_, member_id)) => {
             crate::service::device_push::record_member(
                 app, repo, member_id, t.id, &log_key, occurred_at, is_live,
@@ -1572,6 +1739,176 @@ mod tests {
             .fetch_all(&repo.pool)
             .await
             .unwrap()
+    }
+
+    #[test]
+    fn day_passes_have_their_own_id_range() {
+        assert_eq!(pin_for(SUBJECT_DAY_PASS, 42), "500000042");
+        assert_eq!(subject_for_pin("500000042"), Some((SUBJECT_DAY_PASS, 42)));
+        assert_eq!(subject_for_pin("100000042"), Some(("member", 42)), "members are unchanged");
+        assert_eq!(subject_for_pin("900000003"), Some((SUBJECT_STAFF, 3)), "staff are unchanged");
+    }
+
+    #[test]
+    fn expiry_is_the_end_of_the_day_in_addis_and_a_day_pass_ends_on_the_minute() {
+        use crate::service::device_policy::{day_pass_state, DeviceUserState};
+        let now = Utc.with_ymd_and_hms(2026, 11, 24, 9, 0, 0).unwrap();
+        // Saved as midnight UTC on the 24th: open until 23:59:59 on the 24th at the gym
+        // (20:59:59 UTC), whatever zone this computer is in.
+        let member = DeviceUserState {
+            enabled: true,
+            valid_to: Some(Utc.with_ymd_and_hms(2026, 11, 24, 0, 0, 0).unwrap()),
+            reason: AccessReason::Active,
+        };
+        assert_eq!(expiration_for(&member, now), Utc.with_ymd_and_hms(2026, 11, 24, 20, 59, 59).unwrap().timestamp());
+
+        let until = now + chrono::Duration::hours(8);
+        assert_eq!(expiration_for(&day_pass_state(until, now), now), until.timestamp());
+        let later = until + chrono::Duration::minutes(1);
+        assert!(expiration_for(&day_pass_state(until, later), later) < later.timestamp(), "run out means refused");
+    }
+
+    #[test]
+    fn a_walk_in_day_pass_gets_its_own_pin_until_it_runs_out() {
+        use crate::service::service_usage::{create_usage_service, record_visit, CreateUsageServiceInput, RecordVisitInput, VisitItemInput};
+        tauri::async_runtime::block_on(async {
+            let (repo, a, b, _) = two_terminal_gym().await;
+            let kind = |name: &str, category: &str| CreateUsageServiceInput {
+                name: name.into(),
+                category: category.into(),
+                description: None,
+                price: 0.0,
+                color: None,
+                door_access_hours: None,
+            };
+            let pass = create_usage_service(&repo, kind("Day pass", "daily_pass")).await.unwrap();
+            let spa = create_usage_service(&repo, kind("Sauna", "sauna_steam")).await.unwrap();
+            let visit = |service_id: i64, name: &str| RecordVisitInput {
+                items: vec![VisitItemInput { usage_service_id: service_id, quantity: None }],
+                customer_type: "walk_in".into(),
+                member_id: None,
+                customer_name: Some(name.into()),
+                customer_phone: None,
+                payment_method_id: None,
+                usage_date: None,
+                notes: None,
+                trainer_staff_id: None,
+                trainer_name: None,
+                discount_code: None,
+            };
+
+            let u = record_visit(&repo, visit(pass.id, "Abebe Kebede")).await.unwrap().remove(0);
+            let access = issue_day_pass(&repo, u.id).await.unwrap().expect("a day pass opens the door");
+            let pin = access.pin.clone().expect("a walk-in gets a PIN");
+            assert!(pin.len() == 6 && pin.chars().all(|c| c.is_ascii_digit()), "{}", pin);
+            let again = day_pass_access(&repo, u.id).await.unwrap().expect("shown again");
+            assert_eq!(again.pin.as_deref(), Some(pin.as_str()), "shown again with the PIN it was sold with");
+            let minutes = (access.until - Utc::now()).num_minutes();
+            assert!((470..=481).contains(&minutes), "8 hours by default, got {} minutes", minutes);
+
+            let terminal_id = pin_for(SUBJECT_DAY_PASS, u.id);
+            for t in [a, b] {
+                let e = device_access::get_enrollment(&repo.pool, t, SUBJECT_DAY_PASS, u.id).await.unwrap();
+                assert_eq!(e.map(|e| e.device_pin), Some(terminal_id.clone()), "on every terminal");
+            }
+            let (name, state) = access_state_for(&repo, SUBJECT_DAY_PASS, u.id).await.unwrap();
+            assert!(state.enabled);
+            assert!(name.starts_with("Day pass Abebe"), "{}", name);
+
+            assert!(issue_day_pass(&repo, record_visit(&repo, visit(spa.id, "Sara")).await.unwrap()[0].id)
+                .await
+                .unwrap()
+                .is_none(), "a sauna drop-in opens no door");
+            let u2 = record_visit(&repo, visit(pass.id, "Sara")).await.unwrap().remove(0);
+            let pin2 = issue_day_pass(&repo, u2.id).await.unwrap().unwrap().pin.unwrap();
+            assert_ne!(pin, pin2, "no two passes share a PIN");
+
+            assert_eq!(purge_orphans(&repo).await.unwrap(), 0, "running passes stay");
+            sqlx::query("UPDATE service_usage SET created_at = datetime('now', '-9 hours') WHERE id = ?")
+                .bind(u.id)
+                .execute(&repo.pool)
+                .await
+                .unwrap();
+            assert!(!access_state_for(&repo, SUBJECT_DAY_PASS, u.id).await.unwrap().1.enabled, "run out");
+            assert_eq!(purge_orphans(&repo).await.unwrap(), 2, "taken off both terminals");
+            assert!(queued(&repo, a).await.contains(&(KIND_DELETE.to_string(), terminal_id.clone())));
+
+            // The length and the PIN size are settings.
+            crate::repository::settings::update_day_pass_access_hours(&repo.pool, 3).await.unwrap();
+            crate::repository::settings::update_day_pass_pin_length(&repo.pool, 4).await.unwrap();
+            let u3 = record_visit(&repo, visit(pass.id, "Hana")).await.unwrap().remove(0);
+            let access3 = issue_day_pass(&repo, u3.id).await.unwrap().unwrap();
+            assert!((170..=181).contains(&(access3.until - Utc::now()).num_minutes()));
+            let pin3 = access3.pin.unwrap();
+            assert!(pin3.len() == 4 && !pin3.starts_with('0'), "{}", pin3);
+        });
+    }
+
+    #[test]
+    fn each_drop_in_service_sets_how_long_it_opens_the_door() {
+        use crate::service::service_usage::{create_usage_service, record_visit, CreateUsageServiceInput, RecordVisitInput, VisitItemInput};
+        tauri::async_runtime::block_on(async {
+            let (repo, a, b, _) = two_terminal_gym().await;
+            let kind = |name: &str, category: &str, hours: Option<i64>| CreateUsageServiceInput {
+                name: name.into(),
+                category: category.into(),
+                description: None,
+                price: 0.0,
+                color: None,
+                door_access_hours: hours,
+            };
+            let visit = |service_id: i64, member_id: Option<i64>| RecordVisitInput {
+                items: vec![VisitItemInput { usage_service_id: service_id, quantity: None }],
+                customer_type: if member_id.is_some() { "member" } else { "walk_in" }.into(),
+                member_id,
+                customer_name: Some("Visitor".into()),
+                customer_phone: None,
+                payment_method_id: None,
+                usage_date: None,
+                notes: None,
+                trainer_staff_id: None,
+                trainer_name: None,
+                discount_code: None,
+            };
+            let minutes_left = |until: DateTime<Utc>| (until - Utc::now()).num_minutes();
+
+            // A sauna set to 24 hours opens the door for a walk-in, PIN as backup.
+            let sauna = create_usage_service(&repo, kind("Sauna", "sauna_steam", Some(24))).await.unwrap();
+            assert_eq!(sauna.door_access_hours, Some(24));
+            let u = record_visit(&repo, visit(sauna.id, None)).await.unwrap().remove(0);
+            let access = issue_day_pass(&repo, u.id).await.unwrap().expect("its own hours open the door");
+            assert!((1430..=1441).contains(&minutes_left(access.until)), "24 hours");
+            assert!(access.pin.is_some(), "a PIN stays as the backup");
+            assert!(access_state_for(&repo, SUBJECT_DAY_PASS, u.id).await.unwrap().1.enabled);
+
+            // A Daily pass without its own hours keeps the Settings default (8 hours).
+            let pass = create_usage_service(&repo, kind("Day pass", "daily_pass", None)).await.unwrap();
+            let p = record_visit(&repo, visit(pass.id, None)).await.unwrap().remove(0);
+            assert!((470..=481).contains(&minutes_left(issue_day_pass(&repo, p.id).await.unwrap().unwrap().until)));
+
+            // 0 switches the door off, even for a Daily pass; no hours on anything else opens nothing.
+            let closed = create_usage_service(&repo, kind("Desk pass", "daily_pass", Some(0))).await.unwrap();
+            let c = record_visit(&repo, visit(closed.id, None)).await.unwrap().remove(0);
+            assert!(issue_day_pass(&repo, c.id).await.unwrap().is_none());
+            let towel = create_usage_service(&repo, kind("Towel", "other", None)).await.unwrap();
+            let t = record_visit(&repo, visit(towel.id, None)).await.unwrap().remove(0);
+            assert!(issue_day_pass(&repo, t.id).await.unwrap().is_none());
+
+            // The 24-hour pass outlives the 8-hour one: after 9 hours only the sauna is on the terminals.
+            sqlx::query("UPDATE service_usage SET created_at = datetime('now', '-9 hours') WHERE id IN (?, ?)")
+                .bind(u.id)
+                .bind(p.id)
+                .execute(&repo.pool)
+                .await
+                .unwrap();
+            assert!(access_state_for(&repo, SUBJECT_DAY_PASS, u.id).await.unwrap().1.enabled, "sauna still runs");
+            assert!(!access_state_for(&repo, SUBJECT_DAY_PASS, p.id).await.unwrap().1.enabled, "day pass ran out");
+            assert_eq!(purge_orphans(&repo).await.unwrap(), 2, "only the day pass leaves both terminals");
+            for t in [a, b] {
+                assert!(device_access::get_enrollment(&repo.pool, t, SUBJECT_DAY_PASS, u.id).await.unwrap().is_some());
+                assert!(device_access::get_enrollment(&repo.pool, t, SUBJECT_DAY_PASS, p.id).await.unwrap().is_none());
+            }
+        });
     }
 
     #[test]

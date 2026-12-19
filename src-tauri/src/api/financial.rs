@@ -195,6 +195,45 @@ pub async fn api_transaction_update(
     Ok(updated)
 }
 
+/// Puts right a record's payment method, category, description or vendor, never its
+/// amount or date. What changed and why is kept on the record as a note and logged.
+#[tauri::command]
+pub async fn api_transaction_correct_details(
+    svc: State<'_, ServiceContext>,
+    id: i64,
+    input: crate::service::financial::CorrectDetailsInput,
+) -> Result<TransactionDto, ApiError> {
+    crate::api::error::require_perm(&svc, "finance.edit.details")?;
+    require_visible_transaction(&svc, id).await?;
+    let session = svc
+        .session()
+        .ok_or_else(|| ApiError::Unauthorized("Sign in to correct a record".to_string()))?;
+    let reason = input.reason.trim().to_string();
+    let (updated, changes) = crate::service::financial::correct_details(&svc.repo, id, input)
+        .await
+        .map_err(ApiError::from)?;
+
+    let body = format!("Corrected: {}. Reason: {}", changes, reason);
+    let author = crate::service::transaction_note::Author {
+        user_id: Some(session.user_id),
+        name: &session.username,
+        role: Some(&session.role),
+    };
+    if let Err(e) = crate::service::transaction_note::add(&svc.repo.pool, id, &body, author).await {
+        log::warn!("transaction {}: correction saved but its note was not: {:?}", id, e);
+    }
+    audit::log(
+        &svc,
+        audit::AREA_FINANCE,
+        "correct",
+        "transaction",
+        id,
+        format!("Corrected transaction #{}: {}. Reason: {}", id, changes, reason),
+    )
+    .await;
+    Ok(updated)
+}
+
 #[tauri::command]
 pub async fn api_transaction_delete(
     svc: State<'_, ServiceContext>,

@@ -8,14 +8,71 @@
 use crate::repository::device_access::{self, NewCommand, CLASS_DURABLE, CLASS_EPHEMERAL};
 use crate::repository::{self, RepositoryContext};
 use crate::service::device_policy::{
-    default_pin, member_access_state, staff_access_state, DeviceUserState, MemberAccessInput,
-    StaffAccessInput,
+    day_pass_state, default_pin, member_access_state, staff_access_state, with_day_pass, DeviceUserState,
+    MemberAccessInput, StaffAccessInput,
 };
 use crate::service::device_protocol as proto;
 use chrono::{DateTime, Duration, Utc};
 
 pub const SUBJECT_MEMBER: &str = "member";
 pub const SUBJECT_STAFF: &str = "staff";
+/// A walk-in let in on a day pass; the id is the drop-in (service_usage) it was bought on.
+pub const SUBJECT_DAY_PASS: &str = "day_pass";
+/// How many hours a drop-in opens the door, for SQL over `usage_service us`; NULL when
+/// it does not. The service's own `door_access_hours` wins (0: never); without one a
+/// Daily pass uses the hours in Settings, as before this was per service, and any
+/// other drop-in opens nothing.
+///
+/// The Settings hours are read the way `settings::day_pass_access_hours` reads them:
+/// a missing row or an out-of-range value falls back to the default, so a hiccup never
+/// leaves a paying visitor locked out.
+pub fn door_hours_sql() -> String {
+    use crate::repository::settings::{DAY_PASS_HOURS_DEFAULT, DAY_PASS_HOURS_MAX};
+    format!(
+        "(CASE \
+            WHEN us.door_access_hours IS NOT NULL THEN NULLIF(us.door_access_hours, 0) \
+            WHEN us.category = 'daily_pass' THEN COALESCE( \
+              (SELECT CASE WHEN day_pass_access_hours BETWEEN 1 AND {max} THEN day_pass_access_hours END \
+                 FROM system_settings LIMIT 1), {default}) \
+          END)",
+        max = DAY_PASS_HOURS_MAX,
+        default = DAY_PASS_HOURS_DEFAULT
+    )
+}
+
+/// When one drop-in stops opening the door, or None when it never opens it.
+pub async fn usage_door_until(
+    repo_ctx: &RepositoryContext,
+    usage_id: i64,
+) -> Result<Option<DateTime<Utc>>, DeviceSyncError> {
+    let row: Option<(DateTime<Utc>, Option<i64>)> = sqlx::query_as(&format!(
+        "SELECT su.created_at, {} FROM service_usage su JOIN usage_service us ON us.id = su.usage_service_id \
+          WHERE su.id = ?",
+        door_hours_sql()
+    ))
+    .bind(usage_id)
+    .fetch_optional(&repo_ctx.pool)
+    .await?;
+    Ok(row.and_then(|(bought, hours)| hours.map(|h| bought + Duration::hours(h))))
+}
+
+/// The latest end of a member's door-opening drop-ins, if they bought any.
+async fn member_day_pass_until(
+    repo_ctx: &RepositoryContext,
+    member_id: i64,
+) -> Result<Option<DateTime<Utc>>, DeviceSyncError> {
+    // Passes of different lengths: the newest is not always the one that runs longest,
+    // so look at the recent ones and take the latest end.
+    let rows: Vec<(DateTime<Utc>, i64)> = sqlx::query_as(&format!(
+        "SELECT su.created_at, {h} AS hours FROM service_usage su JOIN usage_service us ON us.id = su.usage_service_id \
+          WHERE su.member_id = ? AND {h} IS NOT NULL ORDER BY su.created_at DESC LIMIT 20",
+        h = door_hours_sql()
+    ))
+    .bind(member_id)
+    .fetch_all(&repo_ctx.pool)
+    .await?;
+    Ok(rows.into_iter().map(|(bought, h)| bought + Duration::hours(h)).max())
+}
 
 /// How long a queued unlock stays valid. Short enough that it can only ever open the
 /// door for the person who is standing there now.
@@ -121,6 +178,25 @@ pub async fn access_state_for(
             );
             Ok((full_name, state))
         }
+        SUBJECT_DAY_PASS => {
+            let row: Option<(String, DateTime<Utc>, Option<i64>)> = sqlx::query_as(&format!(
+                "SELECT su.customer_name, su.created_at, {} FROM service_usage su \
+                   JOIN usage_service us ON us.id = su.usage_service_id \
+                  WHERE su.id = ?",
+                door_hours_sql()
+            ))
+            .bind(subject_id)
+            .fetch_optional(&repo_ctx.pool)
+            .await?;
+            let (customer, bought_at, hours) = row.ok_or_else(|| {
+                DeviceSyncError::Validation(format!("day pass {} not found", subject_id))
+            })?;
+            // The terminal shows the name; keep it short and say what it is.
+            let name: String = format!("Day pass {}", customer.trim()).chars().take(32).collect();
+            // A service changed to open no door since: the pass is over.
+            let until = hours.map_or(bought_at, |h| bought_at + Duration::hours(h));
+            Ok((name, day_pass_state(until, now)))
+        }
         _ => {
             let row: Option<(String, String, DateTime<Utc>, i64, Option<i64>, Option<i64>)> = sqlx::query_as(
                 "SELECT m.full_name, m.status, m.subscription_end_date, m.subscription_used_count, \
@@ -145,6 +221,8 @@ pub async fn access_state_for(
                 },
                 now,
             );
+            // A member who bought a day pass is let in until it ends.
+            let state = with_day_pass(state, member_day_pass_until(repo_ctx, subject_id).await?, now);
             Ok((full_name, state))
         }
     }

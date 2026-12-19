@@ -25,6 +25,7 @@ import {
 } from "../api/tauri";
 import { notifyAccessDeviceChanged } from "../utils/accessDevice";
 import Dsf881TerminalsPanel from "./Dsf881TerminalsPanel";
+import DayPassSettingsCard from "./DayPassSettingsCard";
 
 const CARD_STYLE: React.CSSProperties = {
   background: "var(--c-141417)",
@@ -453,6 +454,8 @@ export default function DeviceSettingsSection({
           }}
         />
       )}
+
+      {isDsf881 && dsf881Saved && <DayPassSettingsCard onShowToast={onShowToast} />}
 
       {/* Network — only meaningful for the networked terminal */}
       {isTerminal && (

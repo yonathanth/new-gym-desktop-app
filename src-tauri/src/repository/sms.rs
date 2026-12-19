@@ -252,3 +252,34 @@ pub async fn update_sms_status(pool: &SqlitePool, id: i64, status: &str) -> Resu
     .await?;
     Ok(())
 }
+
+/// A membership package with its own renewal reminder days, if any (JSON list).
+#[derive(Debug, Clone, FromRow)]
+pub struct ServiceReminderDaysRecord {
+    pub id: i64,
+    pub name: String,
+    pub period: i64,
+    pub status: String,
+    pub sms_reminder_days: Option<String>,
+}
+
+/// Every membership package with its reminder days, active ones first.
+pub async fn list_service_reminder_days(pool: &SqlitePool) -> Result<Vec<ServiceReminderDaysRecord>, sqlx::Error> {
+    sqlx::query_as::<_, ServiceReminderDaysRecord>(
+        "SELECT id, name, period, status, sms_reminder_days FROM service \
+          ORDER BY CASE WHEN status = 'active' THEN 0 ELSE 1 END, period, name",
+    )
+    .fetch_all(pool)
+    .await
+}
+
+/// Sets one package's reminder days (JSON list), or clears them (None) so the gym-wide
+/// list applies. Returns false when there is no such package.
+pub async fn set_service_reminder_days(pool: &SqlitePool, service_id: i64, days_json: Option<&str>) -> Result<bool, sqlx::Error> {
+    let res = sqlx::query("UPDATE service SET sms_reminder_days = ? WHERE id = ?")
+        .bind(days_json)
+        .bind(service_id)
+        .execute(pool)
+        .await?;
+    Ok(res.rows_affected() > 0)
+}

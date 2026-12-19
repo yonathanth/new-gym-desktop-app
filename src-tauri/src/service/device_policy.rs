@@ -42,6 +42,8 @@ pub enum AccessReason {
     StaffActive,
     StaffSuspended,
     StaffTerminated,
+    /// Let in on a day pass: until a set number of hours after it was bought.
+    DayPass,
 }
 
 impl AccessReason {
@@ -56,6 +58,7 @@ impl AccessReason {
             AccessReason::StaffActive => "staff_active",
             AccessReason::StaffSuspended => "staff_suspended",
             AccessReason::StaffTerminated => "staff_terminated",
+            AccessReason::DayPass => "day_pass",
         }
     }
 }
@@ -89,6 +92,49 @@ pub struct StaffAccessInput {
 ///
 /// `valid_to` is carried through even when the member is blocked, so that lifting a
 /// freeze does not also silently grant access past the paid-for end date.
+/// A walk-in's day pass: in until `expires_at`, which the terminal enforces by its own
+/// clock, then out.
+pub fn day_pass_state(expires_at: DateTime<Utc>, now: DateTime<Utc>) -> DeviceUserState {
+    if now < expires_at {
+        DeviceUserState { enabled: true, valid_to: Some(expires_at), reason: AccessReason::DayPass }
+    } else {
+        DeviceUserState { enabled: false, valid_to: Some(expires_at), reason: AccessReason::Expired }
+    }
+}
+
+/// A member who bought a day pass is let in until it ends, whatever their membership
+/// says (lapsed, pending, frozen, out of visits): they paid for today. Someone already
+/// allowed in keeps their own, longer access.
+pub fn with_day_pass(state: DeviceUserState, day_pass_until: Option<DateTime<Utc>>, now: DateTime<Utc>) -> DeviceUserState {
+    match day_pass_until {
+        Some(until) if until > now && !state.enabled => {
+            DeviceUserState { enabled: true, valid_to: Some(until), reason: AccessReason::DayPass }
+        }
+        _ => state,
+    }
+}
+
+#[cfg(test)]
+mod day_pass_tests {
+    use super::*;
+    use chrono::TimeZone;
+
+    #[test]
+    fn a_lapsed_member_with_a_day_pass_is_let_in_until_it_ends() {
+        let now = Utc.with_ymd_and_hms(2026, 11, 24, 9, 0, 0).unwrap();
+        let until = now + chrono::Duration::hours(8);
+        let lapsed = DeviceUserState { enabled: false, valid_to: Some(now), reason: AccessReason::Expired };
+        let s = with_day_pass(lapsed.clone(), Some(until), now);
+        assert!(s.enabled);
+        assert_eq!(s.valid_to, Some(until));
+        assert_eq!(s.reason, AccessReason::DayPass);
+        assert_eq!(with_day_pass(lapsed.clone(), Some(now - chrono::Duration::hours(1)), now), lapsed, "a pass run out changes nothing");
+        assert_eq!(with_day_pass(lapsed.clone(), None, now), lapsed);
+        let active = DeviceUserState { enabled: true, valid_to: Some(now + chrono::Duration::days(20)), reason: AccessReason::Active };
+        assert_eq!(with_day_pass(active.clone(), Some(until), now), active, "a member already in keeps their own access");
+    }
+}
+
 pub fn member_access_state(input: &MemberAccessInput, now: DateTime<Utc>) -> DeviceUserState {
     // With the next period paid for, access runs to its end; the hand-over happens in
     // the app when the member is next seen or the status engine runs.

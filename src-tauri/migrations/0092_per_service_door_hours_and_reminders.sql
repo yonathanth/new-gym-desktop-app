@@ -1,0 +1,21 @@
+-- Per-service settings for door access and renewal reminders.
+--
+--   usage_service.door_access_hours: how many hours after it is bought a drop-in of this
+--     service opens the door (a walk-in is enrolled by face or fingerprint, with a PIN as
+--     backup; a member's own access is opened). NULL keeps the behaviour from before
+--     this was per service: a Daily pass opens the door for the hours in Settings
+--     (system_settings.day_pass_access_hours), any other drop-in does not. 0 means a
+--     drop-in of this service never opens the door.
+--
+--   service.sms_reminder_days: the days before a membership of this package ends on
+--     which its renewal reminder SMS goes, as a JSON list like system_settings
+--     .sms_reminder_days ("[30,7]" for a yearly plan, "[3,1]" for a monthly one). NULL
+--     uses the gym-wide list in Settings → SMS, as before.
+--
+-- Additive only: two nullable columns, so every existing row reads NULL and behaves
+-- exactly as it did, and older builds, which never select them, are unaffected. No
+-- existing value is changed. No sync contract changes: usage_service syncs as a generic
+-- record (every column), so door_access_hours simply appears in it on the website;
+-- service syncs through its fixed payload, which does not carry sms_reminder_days.
+ALTER TABLE usage_service ADD COLUMN door_access_hours INTEGER;
+ALTER TABLE service ADD COLUMN sms_reminder_days TEXT;

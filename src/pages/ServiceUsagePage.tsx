@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo, useCallback } from "react";
 import {
   serviceUsageList,
+  serviceUsageDoorPass,
   serviceUsageStats,
   serviceUsageTotals,
   type ServiceUsageTotals,
@@ -12,6 +13,9 @@ import {
 import { useCalendar } from "../CalendarContext";
 import { formatDateForInput, parseInputToISO } from "../utils/date";
 import RecordServiceUsageModal from "../components/RecordServiceUsageModal";
+import DayPassResult from "../components/DayPassResult";
+import BiometricIcons from "../components/BiometricIcons";
+import { useDeviceBiometrics } from "../utils/accessDevice";
 
 /** Drop-ins loaded per page of the table. */
 const PAGE_SIZE = 100;
@@ -38,6 +42,38 @@ export default function ServiceUsagePage({
 
   // Detail Modal State
   const [selectedDetail, setSelectedDetail] = useState<ServiceUsageDto | null>(null);
+  // Faces and fingers at the door: a walk-in's are on their pass, a member's on themself.
+  // Refreshed by the hooks whenever a capture finishes.
+  const passBiometrics = useDeviceBiometrics("day_pass");
+  const memberBiometrics = useDeviceBiometrics("member");
+  const biometricsOf = (r: ServiceUsageDto) => {
+    const b = r.customer_type === "member" && r.member_id != null ? memberBiometrics.get(r.member_id) : passBiometrics.get(r.id);
+    return { face: b?.face ?? false, fingers: b?.fingers ?? 0 };
+  };
+
+  // A sold day pass shown again, to read out its PIN or capture a face or finger.
+  const [doorPass, setDoorPass] = useState<ServiceUsageDto | null>(null);
+  const [doorPassBusy, setDoorPassBusy] = useState(false);
+  const [doorPassMessage, setDoorPassMessage] = useState<string | null>(null);
+
+  const openDoorPass = async (r: ServiceUsageDto) => {
+    setDoorPassBusy(true);
+    setDoorPassMessage(null);
+    try {
+      const access = await serviceUsageDoorPass(r.id);
+      if (access) {
+        setSelectedDetail(null);
+        setDoorPass({ ...r, door_access: access, door_access_error: null });
+      } else {
+        setDoorPassMessage("This drop-in does not open the door.");
+      }
+    } catch (err: any) {
+      setDoorPassMessage(err?.message || (typeof err === "string" ? err : null) || "Could not open the door pass");
+    } finally {
+      setDoorPassBusy(false);
+    }
+  };
+  useEffect(() => setDoorPassMessage(null), [selectedDetail]);
 
   // Filters
   const [customerTypeFilter, setCustomerTypeFilter] = useState<"all" | "member" | "walk_in">("all");
@@ -533,6 +569,7 @@ export default function ServiceUsagePage({
                           <span style={{ fontWeight: 700, color: "var(--c-ffffff)", fontSize: 13 }}>
                             {r.customer_name}
                           </span>
+                          <BiometricIcons {...biometricsOf(r)} />
 
                           <span
                             style={{
@@ -722,9 +759,19 @@ export default function ServiceUsagePage({
                 </div>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                   <div>
-                    <div style={{ fontSize: 14, fontWeight: 700, color: "var(--c-ffffff)" }}>
+                    <div style={{ fontSize: 14, fontWeight: 700, color: "var(--c-ffffff)", display: "flex", alignItems: "center", gap: 6 }}>
                       {selectedDetail.customer_name}
+                      <BiometricIcons {...biometricsOf(selectedDetail)} />
                     </div>
+                    {(() => {
+                      const b = biometricsOf(selectedDetail);
+                      const parts = [b.face && "Face", b.fingers > 0 && (b.fingers === 1 ? "1 fingerprint" : `${b.fingers} fingerprints`)].filter(Boolean);
+                      return (
+                        <div style={{ fontSize: 12, color: "var(--c-94a3b8)", marginTop: 2 }}>
+                          At the door: {parts.length ? parts.join(" and ") : "no face or fingerprint taken"}
+                        </div>
+                      );
+                    })()}
                     {selectedDetail.customer_phone && (
                       <div style={{ fontSize: 12, color: "var(--c-94a3b8)", marginTop: 2 }}>
                         Phone: {selectedDetail.customer_phone}
@@ -904,8 +951,22 @@ export default function ServiceUsagePage({
                 borderTop: "1px solid var(--c-27272e)",
                 display: "flex",
                 justifyContent: "flex-end",
+                alignItems: "center",
+                gap: 8,
               }}
             >
+              {doorPassMessage && (
+                <span style={{ fontSize: 12, color: "var(--c-fb923c)", marginRight: "auto" }}>{doorPassMessage}</span>
+              )}
+              <button
+                type="button"
+                className="button"
+                onClick={() => openDoorPass(selectedDetail)}
+                disabled={doorPassBusy}
+                style={{ fontSize: 13, padding: "6px 14px" }}
+              >
+                {doorPassBusy ? "Opening…" : "Door pass"}
+              </button>
               <button
                 type="button"
                 className="button ghost"
@@ -918,6 +979,8 @@ export default function ServiceUsagePage({
           </div>
         </div>
       )}
+
+      {doorPass && <DayPassResult passes={[doorPass]} onClose={() => setDoorPass(null)} />}
     </div>
   );
 }

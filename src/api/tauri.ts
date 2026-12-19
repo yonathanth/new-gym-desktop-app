@@ -1666,6 +1666,21 @@ export async function transactionUpdate(
   return await invoke<TransactionDto>("api_transaction_update", { id, input });
 }
 
+/** Puts right a record's payment method, category, description or vendor; never its
+ * amount or date. The reason is kept on the record as a note. */
+export interface CorrectDetailsInput {
+  payment_method_id?: number | null;
+  income_category_id?: number | null;
+  expense_category_id?: number | null;
+  description?: string | null;
+  vendor?: string | null;
+  reason: string;
+}
+
+export async function transactionCorrectDetails(id: number, input: CorrectDetailsInput): Promise<TransactionDto> {
+  return await invoke<TransactionDto>("api_transaction_correct_details", { id, input });
+}
+
 export async function transactionDelete(id: number): Promise<void> {
   return await invoke<void>("api_transaction_delete", { id });
 }
@@ -2261,7 +2276,7 @@ export async function dsf881RemoveCredential(
 }
 
 /** Re-sends a person to every terminal now, clearing stopped retries. */
-export async function dsf881ResyncSubject(subjectType: DeviceSubjectType, subjectId: number): Promise<void> {
+export async function dsf881ResyncSubject(subjectType: DeviceSubjectType | "day_pass", subjectId: number): Promise<void> {
   await invoke<void>("api_dsf881_resync_subject", { subjectType, subjectId });
 }
 
@@ -2269,7 +2284,8 @@ export interface Dsf881AuditRow {
   /** 'other': a user the app never created (added on the terminal itself, a test, ...). */
   kind: "missing" | "different" | "not_in_app" | "other";
   device_pin: string;
-  subject_type: DeviceSubjectType | null;
+  /** 'day_pass': a walk-in let in on a day pass (the id is the drop-in). */
+  subject_type: DeviceSubjectType | "day_pass" | null;
   subject_id: number | null;
   name: string;
   details: string[];
@@ -2304,7 +2320,7 @@ export interface Dsf881PendingRemoval {
   terminal_id: number;
   terminal_name: string;
   device_pin: string;
-  subject_type: DeviceSubjectType | null;
+  subject_type: DeviceSubjectType | "day_pass" | null;
   subject_id: number | null;
   name: string | null;
   state: "queued" | "sent" | "failed";
@@ -2313,11 +2329,26 @@ export interface Dsf881PendingRemoval {
   queued_at: string;
 }
 
+/** How day passes open the door: hours after purchase, and PIN digits (4 or 6). */
+export interface DayPassSettings {
+  hours: number;
+  pin_length: number;
+}
+
+export async function dayPassSettingsGet(): Promise<DayPassSettings> {
+  return await invoke<DayPassSettings>("api_day_pass_settings_get");
+}
+
+export async function dayPassSettingsSet(hours: number, pinLength: number): Promise<DayPassSettings> {
+  return await invoke<DayPassSettings>("api_day_pass_settings_set", { hours, pinLength });
+}
+
 export async function dsf881PendingRemovals(): Promise<Dsf881PendingRemoval[]> {
   return await invoke<Dsf881PendingRemoval[]>("api_dsf881_pending_removals");
 }
 
-export type DeviceSubjectType = "member" | "staff";
+/** "day_pass": a visitor let in on a drop-in; the id is that drop-in (service_usage). */
+export type DeviceSubjectType = "member" | "staff" | "day_pass";
 export type DeviceModality = "face" | "finger";
 
 export interface DeviceReconcileResult {
@@ -2721,7 +2752,37 @@ export async function smsRenewalCandidates(
   reminderDays?: number[]
 ): Promise<RenewalCandidateDto[]> {
   return await invoke<RenewalCandidateDto[]>("api_sms_renewal_candidates", {
-    reminder_days: reminderDays ?? undefined,
+    // Commands take camelCase arguments; "reminder_days" never arrived, so the preview
+    // always used the saved days.
+    reminderDays: reminderDays ?? undefined,
+  });
+}
+
+/** One membership package and the days its renewal reminders go on. */
+export interface ServiceReminderDaysDto {
+  service_id: number;
+  name: string;
+  period_days: number;
+  status: string;
+  /** null: the gym-wide days in Settings → SMS apply. */
+  reminder_days: number[] | null;
+}
+
+/** Furthest ahead a renewal reminder can go, in days. */
+export const MAX_REMINDER_DAYS = 90;
+
+export async function smsServiceReminderDaysList(): Promise<ServiceReminderDaysDto[]> {
+  return await invoke<ServiceReminderDaysDto[]>("api_sms_service_reminder_days_list");
+}
+
+/** Sets a package's reminder days; null or [] goes back to the gym-wide days. */
+export async function smsServiceReminderDaysSet(
+  serviceId: number,
+  reminderDays: number[] | null
+): Promise<ServiceReminderDaysDto> {
+  return await invoke<ServiceReminderDaysDto>("api_sms_service_reminder_days_set", {
+    serviceId,
+    reminderDays: reminderDays && reminderDays.length ? reminderDays : null,
   });
 }
 
@@ -3135,7 +3196,15 @@ export interface UsageServiceDto {
   color?: string | null;
   created_at: string;
   updated_at: string;
+  /**
+   * Hours a drop-in of this service opens the door. null: a Daily pass uses the hours
+   * in Settings → Access Device and anything else opens nothing; 0: never opens it.
+   */
+  door_access_hours?: number | null;
 }
+
+/** Longest a drop-in may open the door (a week). */
+export const MAX_DOOR_ACCESS_HOURS = 168;
 
 export interface CreateUsageServiceInput {
   name: string;
@@ -3143,6 +3212,7 @@ export interface CreateUsageServiceInput {
   description?: string | null;
   price: number;
   color?: string | null;
+  door_access_hours?: number | null;
 }
 
 export interface UpdateUsageServiceInput {
@@ -3152,6 +3222,7 @@ export interface UpdateUsageServiceInput {
   price: number;
   status: "active" | "inactive";
   color?: string | null;
+  door_access_hours?: number | null;
 }
 
 export interface ServiceUsageDto {
@@ -3177,6 +3248,10 @@ export interface ServiceUsageDto {
   payment_method_name?: string | null;
   /** The staff member who ran it, or the typed name of someone off the list. */
   trainer_name?: string | null;
+  /** Door access opened by a day pass just recorded (DS-F881 terminals only). */
+  door_access?: { pin: string | null; until: string } | null;
+  /** Why a day pass just recorded did not open the door. */
+  door_access_error?: string | null;
 }
 
 export interface RecordServiceUsageInput {
@@ -3289,6 +3364,11 @@ export async function serviceUsageRecord(
 /** Records a whole drop-in visit, all or nothing, priced by the server. */
 export async function serviceUsageRecordVisit(input: RecordVisitInput): Promise<ServiceUsageDto[]> {
   return await invoke<ServiceUsageDto[]>("api_service_usage_record_visit", { input });
+}
+
+/** The door pass of a drop-in already sold (PIN and end time), to show it again. Null when it opens no door. */
+export async function serviceUsageDoorPass(id: number): Promise<{ pin: string | null; until: string } | null> {
+  return await invoke<{ pin: string | null; until: string } | null>("api_service_usage_door_pass", { id });
 }
 
 export async function serviceUsageList(

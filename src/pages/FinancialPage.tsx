@@ -25,6 +25,7 @@ import { useMemberSearch } from "../hooks/useMemberSearch";
 import { useAuth } from "../AuthContext";
 import TransactionModal from "../components/TransactionModal";
 import ReturnModal from "../components/ReturnModal";
+import CorrectDetailsModal from "../components/CorrectDetailsModal";
 import { financeDataSince, transactionGet, transactionNoteCounts, transactionReturns, type FinanceDataSince } from "../api/tauri";
 import TransactionNotes from "../components/TransactionNotes";
 import FinanceFromTag from "../components/FinanceFromTag";
@@ -247,6 +248,8 @@ export default function FinancialPage() {
   const [detailReturns, setDetailReturns] = useState<TransactionDto[]>([]);
   const [detailOriginal, setDetailOriginal] = useState<TransactionDto | null>(null);
   const [returnFor, setReturnFor] = useState<TransactionDto | null>(null);
+  // Payment method, category or description put right; never the amount or date.
+  const [correctFor, setCorrectFor] = useState<TransactionDto | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const [page, setPage] = useState(0);
   const [limit, setLimit] = useState(20);
@@ -1854,6 +1857,7 @@ export default function FinancialPage() {
             )}
 
             <TransactionNotes
+              key={`${detailsTransaction.id}-${noteCounts[detailsTransaction.id] ?? 0}`}
               transactionId={detailsTransaction.id}
               onAdded={() => setNoteCounts((c) => ({ ...c, [detailsTransaction.id]: (c[detailsTransaction.id] ?? 0) + 1 }))}
             />
@@ -1885,7 +1889,7 @@ export default function FinancialPage() {
             )}
 
             <div style={{ display: "flex", gap: 8, marginTop: 18 }}>
-              {/* Reverse button switched off for now (not decided yet). Uncomment to bring it back.
+              {/* A wrong amount, a duplicate or money given back: reverse all or part of it. */}
               {can("finance.reverse") && (detailsTransaction.transaction_type === "income" || detailsTransaction.transaction_type === "expense") && (() => {
                 const left = detailsTransaction.amount - detailReturns.reduce((sum, r) => sum + r.amount, 0);
                 const isInc = detailsTransaction.transaction_type === "income";
@@ -1901,13 +1905,39 @@ export default function FinancialPage() {
                   </button>
                 );
               })()}
-              */}
+              {/* The wrong payment method, category or description: correct it in place. */}
+              {can("finance.edit.details") && (
+                <button
+                  className="button ghost"
+                  title="Payment method, category or description. The amount and date stay as they are."
+                  onClick={() => setCorrectFor(detailsTransaction)}
+                  style={{ flex: 1 }}
+                >
+                  Correct details
+                </button>
+              )}
               <button className="button" onClick={() => setDetailsTransaction(null)} style={{ flex: 1 }}>
                 Close
               </button>
             </div>
           </div>
         </div>
+      )}
+
+      {correctFor && (
+        <CorrectDetailsModal
+          record={correctFor}
+          paymentMethods={paymentMethods}
+          incomeCategories={incomeCategories}
+          expenseCategories={expenseCategories}
+          onClose={() => setCorrectFor(null)}
+          onSaved={(tx) => {
+            setCorrectFor(null);
+            setDetailsTransaction(tx);
+            setNoteCounts((c) => ({ ...c, [tx.id]: (c[tx.id] ?? 0) + 1 }));
+            setRefreshKey((k) => k + 1);
+          }}
+        />
       )}
 
       {returnFor && (

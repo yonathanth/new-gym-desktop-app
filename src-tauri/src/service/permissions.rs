@@ -83,6 +83,14 @@ pub const CATALOG: &[PermissionDef] = &[
     p("finance.expense.create", "Finance", "create", "Record expenses", true, false),
     p("finance.reverse", "Finance", "approve", "Reverse (return) a transaction", false, false),
     p("finance.edit", "Finance", "edit", "Edit transactions", false, false),
+    p(
+        "finance.edit.details",
+        "Finance",
+        "edit",
+        "Correct a record's payment method, category or description (never the amount or date)",
+        false,
+        false,
+    ),
     p("finance.delete", "Finance", "delete", "Delete transactions", false, false),
     p("finance.settings", "Finance", "manage", "Payment methods, categories and finance cuts", false, false),
     p("online_payments.manage", "Finance", "approve", "Reject and refund online payments", true, false),
@@ -362,6 +370,16 @@ mod tests {
         assert!(!role_defaults("staff").contains("settings.general"));
         assert!(!role_defaults("supervisor").contains("settings.general"));
         assert!(role_defaults("admin").contains("settings.general"));
+    }
+
+    #[test]
+    fn finance_corrections_are_off_until_an_admin_grants_them() {
+        for key in ["finance.reverse", "finance.edit.details"] {
+            assert!(!role_defaults("staff").contains(key), "{}", key);
+            assert!(!role_defaults("supervisor").contains(key), "{}", key);
+            assert!(role_defaults("admin").contains(key), "{}", key);
+            assert!(effective("supervisor", &[(key.to_string(), "grant".to_string())]).contains(key), "{}", key);
+        }
     }
 
     #[test]

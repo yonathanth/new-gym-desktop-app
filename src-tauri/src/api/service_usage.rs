@@ -94,6 +94,59 @@ pub async fn api_usage_service_delete(
 // Service Usage Commands
 // ---------------------------------------------------------------------------
 
+/// Opens the door for a drop-in just sold, when its service opens it (see
+/// `device_sync::door_hours_sql`). The sale stands even if this fails (the money is
+/// taken); the reason is returned so the desk can let the person in by hand.
+async fn open_door(svc: &ServiceContext, usage: &mut ServiceUsageDto) {
+    use crate::service::dsf881_sync::{is_selected, issue_day_pass, service_door_hours};
+    if !matches!(is_selected(&svc.repo).await, Ok(true)) {
+        return;
+    }
+    if !matches!(service_door_hours(&svc.repo, usage.usage_service_id).await, Ok(Some(_))) {
+        return;
+    }
+    // The sale was saved a moment ago, possibly on another pooled connection; one still
+    // reading an older snapshot does not see it yet. So this pass should open the door,
+    // and a miss is retried briefly before the desk is told to let them in by hand.
+    let mut result = issue_day_pass(&svc.repo, usage.id).await;
+    for _ in 0..5 {
+        if matches!(result, Ok(Some(_))) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        result = issue_day_pass(&svc.repo, usage.id).await;
+    }
+    if matches!(result, Ok(None)) {
+        result = Err(crate::service::device_sync::DeviceSyncError::Validation(
+            "the sale could not be read back to issue the pass; use Door pass on the drop-in to try again".to_string(),
+        ));
+    }
+    match result {
+        Ok(Some(access)) => {
+            audit::log(
+                svc,
+                audit::AREA_DROP_IN,
+                "day_pass",
+                "service_usage",
+                usage.id,
+                format!(
+                    "Day pass for {} opens the door until {}{}",
+                    usage.customer_name,
+                    access.until.to_rfc3339(),
+                    if access.pin.is_some() { " (PIN issued)" } else { "" }
+                ),
+            )
+            .await;
+            usage.door_access = Some(access);
+        }
+        Ok(None) => {}
+        Err(e) => {
+            log::warn!("day pass {}: door access not opened: {}", usage.id, e);
+            usage.door_access_error = Some(e.to_string());
+        }
+    }
+}
+
 #[tauri::command]
 pub async fn api_service_usage_record(
     svc: State<'_, ServiceContext>,
@@ -101,9 +154,10 @@ pub async fn api_service_usage_record(
 ) -> Result<ServiceUsageDto, ApiError> {
     crate::api::error::require_perm(&svc, "dropins.record")?;
     crate::api::service::require_sponsored_assign(&svc, crate::service::sponsored::Kind::DropIn, input.usage_service_id).await?;
-    let recorded = record_service_usage(&svc.repo, input)
+    let mut recorded = record_service_usage(&svc.repo, input)
         .await
         .map_err(ApiError::from)?;
+    open_door(&svc, &mut recorded).await;
     audit::log(
         &svc,
         audit::AREA_DROP_IN,
@@ -129,9 +183,23 @@ pub async fn api_service_usage_record_visit(
     for item in &input.items {
         crate::api::service::require_sponsored_assign(&svc, crate::service::sponsored::Kind::DropIn, item.usage_service_id).await?;
     }
-    let recorded = crate::service::service_usage::record_visit(&svc.repo, input)
+    let mut recorded = crate::service::service_usage::record_visit(&svc.repo, input)
         .await
         .map_err(ApiError::from)?;
+    // One visitor, one door pass: a visit of several services opens the door once, on
+    // the service that keeps it open longest, so the desk takes their face, finger or
+    // PIN once rather than once per service.
+    let mut door: Option<(usize, i64)> = None;
+    for (i, usage) in recorded.iter().enumerate() {
+        if let Ok(Some(hours)) = crate::service::dsf881_sync::service_door_hours(&svc.repo, usage.usage_service_id).await {
+            if door.map_or(true, |(_, best)| hours > best) {
+                door = Some((i, hours));
+            }
+        }
+    }
+    if let Some((i, _)) = door {
+        open_door(&svc, &mut recorded[i]).await;
+    }
     if let Some(first) = recorded.first() {
         let total: f64 = recorded.iter().map(|r| r.total_amount).sum();
         audit::log(
@@ -150,6 +218,19 @@ pub async fn api_service_usage_record_visit(
         .await;
     }
     Ok(recorded)
+}
+
+/// The door pass of a drop-in already sold, to show its PIN again or capture the
+/// visitor's face or fingerprint after the first screen was closed.
+#[tauri::command]
+pub async fn api_service_usage_door_pass(
+    svc: State<'_, ServiceContext>,
+    id: i64,
+) -> Result<Option<crate::service::dsf881_sync::DayPassAccess>, ApiError> {
+    crate::api::error::require_perm(&svc, "dropins.record")?;
+    crate::service::dsf881_sync::day_pass_access(&svc.repo, id)
+        .await
+        .map_err(ApiError::from)
 }
 
 #[tauri::command]

@@ -1431,6 +1431,95 @@ mod tests {
         });
     }
 
+    /// A record's payment method, category and description can be put right; its
+    /// amount and date never move, and a correction needs a reason.
+    #[test]
+    fn a_records_details_are_corrected_but_never_its_money() {
+        use crate::service::financial::{
+            correct_details, create_expense_category, create_income_category, create_payment_method,
+            create_transaction, CorrectDetailsInput, CreateExpenseCategoryInput, CreateIncomeCategoryInput,
+            CreatePaymentMethodInput, CreateTransactionInput,
+        };
+
+        block_on(async {
+            let pool = memory_pool().await;
+            MIGRATOR.run(&pool).await.expect("migrations should apply");
+            let ctx = crate::repository::RepositoryContext { pool: pool.clone() };
+
+            let method = |name: &str| CreatePaymentMethodInput { name: name.into(), description: None };
+            let cash = create_payment_method(&ctx, method("Test cash")).await.unwrap();
+            let mobile = create_payment_method(&ctx, method("Test mobile")).await.unwrap();
+            let fees = create_income_category(&ctx, CreateIncomeCategoryInput { name: "Test fees".into(), description: None })
+                .await
+                .unwrap();
+            let rent = create_expense_category(&ctx, CreateExpenseCategoryInput { name: "Test rent".into(), description: None })
+                .await
+                .unwrap();
+            let when = chrono::Utc::now() - chrono::Duration::days(3);
+            let tx = create_transaction(&ctx, CreateTransactionInput {
+                transaction_type: "income".into(),
+                amount: 750.0,
+                transaction_date: when,
+                description: "Monthly plan".into(),
+                member_id: None,
+                service_id: None,
+                payment_method_id: Some(cash.id),
+                income_category_id: None,
+                payment_status: None,
+                subscription_period_start: None,
+                subscription_period_end: None,
+                expense_category_id: None,
+                vendor: None,
+                receipt_url: None,
+                notes: None,
+                reference_transaction_id: None,
+                original_amount: None,
+                discount_amount: None,
+                discount_id: None,
+                discount_code: None,
+                additional_service_id: None,
+                usage_service_id: None,
+            })
+            .await
+            .unwrap();
+            let input = |reason: &str| CorrectDetailsInput {
+                payment_method_id: Some(mobile.id),
+                income_category_id: Some(fees.id),
+                expense_category_id: None,
+                description: Some("Monthly plan (Telebirr)".into()),
+                vendor: None,
+                reason: reason.into(),
+            };
+
+            assert!(correct_details(&ctx, tx.id, input("  ")).await.is_err(), "a reason is required");
+
+            let (after, changes) = correct_details(&ctx, tx.id, input("Paid by mobile, entered as cash")).await.unwrap();
+            assert_eq!(after.payment_method_id, Some(mobile.id));
+            assert_eq!(after.income_category_id, Some(fees.id));
+            assert_eq!(after.description, "Monthly plan (Telebirr)");
+            assert_eq!(after.amount, 750.0, "the amount never changes here");
+            assert_eq!(after.transaction_date, tx.transaction_date, "nor the date");
+            assert!(changes.contains("payment method Test cash → Test mobile"), "{}", changes);
+
+            assert!(
+                correct_details(&ctx, tx.id, input("again")).await.is_err(),
+                "a correction that changes nothing is refused"
+            );
+            let wrong_side = CorrectDetailsInput {
+                payment_method_id: None,
+                income_category_id: None,
+                expense_category_id: Some(rent.id),
+                description: None,
+                vendor: None,
+                reason: "test".into(),
+            };
+            assert!(
+                correct_details(&ctx, tx.id, wrong_side).await.is_err(),
+                "an expense category can't go on income"
+            );
+        });
+    }
+
     /// Every table and every column survives export and import.
     ///
     /// The export reads the table list from the database itself, so this fails if a

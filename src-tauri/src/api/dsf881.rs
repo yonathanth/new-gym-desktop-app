@@ -158,7 +158,12 @@ pub async fn api_dsf881_enroll(
             crate::service::audit::Entry {
                 area: crate::service::audit::AREA_DEVICE,
                 action: "enroll",
-                entity_type: Some(if subject_type == "staff" { "staff" } else { "member" }),
+                entity_type: Some(match subject_type.as_str() {
+                    "staff" => "staff",
+                    // A visitor's pass: the entry is about the drop-in it was bought on.
+                    crate::service::device_sync::SUBJECT_DAY_PASS => "service_usage",
+                    _ => "member",
+                }),
                 entity_id: Some(subject_id),
                 summary: outcome.message.clone(),
                 detail: Some(serde_json::json!({ "method": method, "terminal_id": terminal_id })),
@@ -335,6 +340,66 @@ pub async fn api_dsf881_remove_stray(
     )
     .await;
     Ok(())
+}
+
+/// How day passes open the door.
+#[derive(Debug, serde::Serialize)]
+pub struct DayPassSettings {
+    /// Hours after purchase that a day pass opens the door.
+    pub hours: i64,
+    /// Digits in a walk-in's door PIN: 4 or 6.
+    pub pin_length: i64,
+}
+
+async fn day_pass_settings(svc: &ServiceContext) -> DayPassSettings {
+    DayPassSettings {
+        hours: crate::repository::settings::day_pass_access_hours(&svc.repo.pool).await,
+        pin_length: crate::repository::settings::day_pass_pin_length(&svc.repo.pool).await as i64,
+    }
+}
+
+#[tauri::command]
+pub async fn api_day_pass_settings_get(svc: State<'_, ServiceContext>) -> Result<DayPassSettings, ApiError> {
+    Ok(day_pass_settings(&svc).await)
+}
+
+/// Sets how long a day pass opens the door and how long its PIN is. Passes already
+/// sold follow the new length too (each pass's end is worked out from when it was
+/// bought); PINs already given keep their digits.
+#[tauri::command]
+pub async fn api_day_pass_settings_set(
+    svc: State<'_, ServiceContext>,
+    hours: i64,
+    pin_length: i64,
+) -> Result<DayPassSettings, ApiError> {
+    crate::api::error::require_perm(&svc, "devices.configure")?;
+    let max = crate::repository::settings::DAY_PASS_HOURS_MAX;
+    if !(1..=max).contains(&hours) {
+        return Err(ApiError::Validation(format!("A day pass runs between 1 and {} hours", max)));
+    }
+    if pin_length != 4 && pin_length != 6 {
+        return Err(ApiError::Validation("A day pass PIN is 4 or 6 digits".to_string()));
+    }
+    let before = day_pass_settings(&svc).await;
+    crate::repository::settings::update_day_pass_access_hours(&svc.repo.pool, hours)
+        .await
+        .map_err(|e| ApiError::Database(e.to_string()))?;
+    crate::repository::settings::update_day_pass_pin_length(&svc.repo.pool, pin_length)
+        .await
+        .map_err(|e| ApiError::Database(e.to_string()))?;
+    crate::service::audit::log(
+        &svc,
+        crate::service::audit::AREA_DEVICE,
+        "settings",
+        "system_settings",
+        1,
+        format!(
+            "Day passes: {} to {} hours, {} to {}-digit PINs",
+            before.hours, hours, before.pin_length, pin_length
+        ),
+    )
+    .await;
+    Ok(day_pass_settings(&svc).await)
 }
 
 /// Removals from DS-F881 terminals still waiting (terminal offline, or the removal

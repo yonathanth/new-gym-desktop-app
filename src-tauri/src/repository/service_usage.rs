@@ -16,6 +16,9 @@ pub struct UsageServiceRecord {
     pub color: Option<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+    /// Hours a drop-in of this service opens the door; None: the Daily pass default
+    /// (Settings) for that category, no door for any other; 0: never.
+    pub door_access_hours: Option<i64>,
 }
 
 #[derive(Debug, Clone, FromRow)]
@@ -83,13 +86,14 @@ pub async fn insert_usage_service(
     description: Option<&str>,
     price: f64,
     color: Option<&str>,
+    door_access_hours: Option<i64>,
 ) -> Result<UsageServiceRecord, sqlx::Error> {
     let now = Utc::now();
     let rec = sqlx::query_as::<_, UsageServiceRecord>(
         r#"
-        INSERT INTO usage_service (name, category, description, price, status, color, created_at, updated_at)
-        VALUES (?, ?, ?, ?, 'active', ?, ?, ?)
-        RETURNING id, name, category, description, price, status, color, created_at, updated_at
+        INSERT INTO usage_service (name, category, description, price, status, color, created_at, updated_at, door_access_hours)
+        VALUES (?, ?, ?, ?, 'active', ?, ?, ?, ?)
+        RETURNING id, name, category, description, price, status, color, created_at, updated_at, door_access_hours
         "#
     )
     .bind(name)
@@ -99,6 +103,7 @@ pub async fn insert_usage_service(
     .bind(color)
     .bind(now)
     .bind(now)
+    .bind(door_access_hours)
     .fetch_one(pool)
     .await?;
 
@@ -114,14 +119,16 @@ pub async fn update_usage_service(
     price: f64,
     status: &str,
     color: Option<&str>,
+    door_access_hours: Option<i64>,
 ) -> Result<UsageServiceRecord, sqlx::Error> {
     let now = Utc::now();
     let rec = sqlx::query_as::<_, UsageServiceRecord>(
         r#"
         UPDATE usage_service
-        SET name = ?, category = ?, description = ?, price = ?, status = ?, color = ?, updated_at = ?
+        SET name = ?, category = ?, description = ?, price = ?, status = ?, color = ?, updated_at = ?,
+            door_access_hours = ?
         WHERE id = ?
-        RETURNING id, name, category, description, price, status, color, created_at, updated_at
+        RETURNING id, name, category, description, price, status, color, created_at, updated_at, door_access_hours
         "#
     )
     .bind(name)
@@ -131,6 +138,7 @@ pub async fn update_usage_service(
     .bind(status)
     .bind(color)
     .bind(now)
+    .bind(door_access_hours)
     .bind(id)
     .fetch_one(pool)
     .await?;
@@ -151,7 +159,7 @@ pub async fn get_usage_service_by_id(
     id: i64,
 ) -> Result<UsageServiceRecord, sqlx::Error> {
     sqlx::query_as::<_, UsageServiceRecord>(
-        "SELECT id, name, category, description, price, status, color, created_at, updated_at FROM usage_service WHERE id = ?"
+        "SELECT id, name, category, description, price, status, color, created_at, updated_at, door_access_hours FROM usage_service WHERE id = ?"
     )
     .bind(id)
     .fetch_one(pool)
@@ -163,7 +171,7 @@ pub async fn list_usage_services(
     category: Option<&str>,
     status: Option<&str>,
 ) -> Result<Vec<UsageServiceRecord>, sqlx::Error> {
-    let mut query = "SELECT id, name, category, description, price, status, color, created_at, updated_at FROM usage_service WHERE 1=1".to_string();
+    let mut query = "SELECT id, name, category, description, price, status, color, created_at, updated_at, door_access_hours FROM usage_service WHERE 1=1".to_string();
 
     if category.is_some() {
         query.push_str(" AND category = ?");
@@ -231,8 +239,14 @@ pub async fn insert_service_usage(
     .bind(transaction_id)
     .bind(now)
     .bind(now)
-    .fetch_one(pool)
-    .await?;
+    // Drained, not fetch_one: fetch_one hands back the RETURNING row before SQLite has
+    // finished the statement, so the insert is not yet committed and a read on another
+    // pooled connection right after (the door pass, the list) does not see the sale.
+    .fetch_all(pool)
+    .await?
+    .into_iter()
+    .next()
+    .ok_or(sqlx::Error::RowNotFound)?;
 
     Ok(rec)
 }

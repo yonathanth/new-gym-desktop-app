@@ -150,7 +150,7 @@ pub struct UpdateStaffInput {
 }
 
 /// The only roles staff can hold. Only Trainer can be assigned to members.
-pub const STAFF_ROLES: [&str; 10] = [
+pub const STAFF_ROLES: [&str; 12] = [
     "Manager",
     "Trainer",
     "Receptionist",
@@ -160,6 +160,8 @@ pub const STAFF_ROLES: [&str; 10] = [
     "Security",
     "Nutritionist",
     "Physiotherapist",
+    "Finance",
+    "HR",
     "Other",
 ];
 
@@ -455,6 +457,8 @@ mod role_list_tests {
         assert_eq!(listed_role(" trainer ").unwrap(), "Trainer");
         assert_eq!(listed_role("PHYSIOTHERAPIST").unwrap(), "Physiotherapist");
         assert!(listed_role("Yoga guru").is_err());
-        assert_eq!(STAFF_ROLES.len(), 10);
+        assert_eq!(listed_role("hr").unwrap(), "HR");
+        assert_eq!(listed_role("finance").unwrap(), "Finance");
+        assert_eq!(STAFF_ROLES.len(), 12);
     }
 }

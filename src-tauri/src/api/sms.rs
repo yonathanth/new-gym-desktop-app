@@ -427,3 +427,42 @@ pub async fn api_sms_prospect_send(
     .await;
     Ok(result)
 }
+
+/// Every membership package and the days its renewal reminders go on.
+#[tauri::command]
+pub async fn api_sms_service_reminder_days_list(
+    svc: State<'_, ServiceContext>,
+) -> Result<Vec<crate::service::sms::ServiceReminderDaysDto>, ApiError> {
+    crate::api::error::require_perm(&svc, "sms.bulk")?;
+    crate::service::sms::sms_service_reminder_days_list(&svc.repo)
+        .await
+        .map_err(ApiError::from)
+}
+
+/// Sets the days one package's renewal reminders go on; none (or an empty list) goes
+/// back to the gym-wide days in Settings → SMS.
+#[tauri::command]
+pub async fn api_sms_service_reminder_days_set(
+    svc: State<'_, ServiceContext>,
+    service_id: i64,
+    reminder_days: Option<Vec<i64>>,
+) -> Result<crate::service::sms::ServiceReminderDaysDto, ApiError> {
+    crate::api::error::require_perm(&svc, "settings.manage")?;
+    let saved = crate::service::sms::sms_service_reminder_days_set(&svc.repo, service_id, reminder_days)
+        .await
+        .map_err(ApiError::from)?;
+    let what = match &saved.reminder_days {
+        Some(days) => format!("days {:?} before it ends", days),
+        None => "the gym-wide days".to_string(),
+    };
+    audit::log(
+        &svc,
+        audit::AREA_SMS,
+        "update",
+        "service",
+        service_id,
+        format!("Renewal reminders for '{}': {}", saved.name, what),
+    )
+    .await;
+    Ok(saved)
+}

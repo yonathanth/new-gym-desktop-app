@@ -764,13 +764,17 @@ pub struct MemberRenewalRecord {
     pub phone_number: String,
     pub subscription_end_date: DateTime<Utc>,
     pub service_name: Option<String>,
+    /// The package's own reminder days (JSON list), when it has them; otherwise the
+    /// gym-wide list in Settings → SMS applies.
+    pub service_reminder_days: Option<String>,
 }
 
 /// Members a renewal reminder can go to: active, not frozen, with a phone number.
 /// Lapsed members are reached by the inactive-member messages instead.
 pub async fn list_active_members_for_renewal(pool: &SqlitePool) -> Result<Vec<MemberRenewalRecord>, sqlx::Error> {
     sqlx::query_as::<_, MemberRenewalRecord>(
-        "SELECT m.id, m.full_name, m.phone_number, m.subscription_end_date, s.name as service_name
+        "SELECT m.id, m.full_name, m.phone_number, m.subscription_end_date, s.name as service_name,
+                s.sms_reminder_days as service_reminder_days
          FROM member m
          LEFT JOIN service s ON m.service_id = s.id
          WHERE m.status = 'active' AND COALESCE(m.frozen, 0) = 0
