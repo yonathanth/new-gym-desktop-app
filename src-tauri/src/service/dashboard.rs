@@ -15,7 +15,9 @@ use sqlx::SqlitePool;
 const JOINED: &str = "COALESCE(m.first_registered_at, m.created_at)";
 
 /// Income that counts: paid, not cancelled or refunded.
-const PAID_INCOME: &str = "t.transaction_type = 'income' \
+// The income here is before reversals, so an undone reversal's re-booking (the only
+// income that refers to another record) is left out: the original is already counted.
+const PAID_INCOME: &str = "t.transaction_type = 'income' AND t.reference_transaction_id IS NULL \
      AND COALESCE(t.payment_status, 'paid') NOT IN ('cancelled', 'refunded', 'pending')";
 
 fn ymd(d: NaiveDate) -> String {

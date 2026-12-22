@@ -64,7 +64,13 @@ pub const CATALOG: &[PermissionDef] = &[
     p("dropins.record", "Services", "create", "Record drop-in visits", true, true),
     p("services.sponsored.assign", "Services", "approve", "Put people on sponsored plans, add-ons and drop-ins", false, false),
     // Groups
-    p("groups.manage", "Groups", "manage", "Create, renew and change groups", true, false),
+    p("groups.create", "Groups", "create", "Create groups", true, false),
+    p("groups.activate", "Groups", "approve", "Activate groups registered pending", true, false),
+    p("groups.renew", "Groups", "create", "Renew groups", true, true),
+    p("groups.edit", "Groups", "edit", "Rename groups and edit their notes", true, false),
+    p("groups.remove_member", "Groups", "edit", "Take people out of a group", true, false),
+    p("groups.add_member", "Groups", "edit", "Add people to a group with room, without charging (to correct a mistake)", true, false),
+    p("groups.assign", "Groups", "approve", "Group people who already paid (when switched on in Settings)", true, false),
     // Prospects
     p("prospects.delete", "Prospects", "delete", "Delete prospects", true, false),
     // Finance
@@ -75,6 +81,14 @@ pub const CATALOG: &[PermissionDef] = &[
     p("finance.expense.create", "Finance", "create", "Record expenses", true, false),
     p("finance.reverse", "Finance", "approve", "Reverse (return) a transaction", false, false),
     p("finance.edit", "Finance", "edit", "Edit transactions", false, false),
+    p(
+        "finance.edit.details",
+        "Finance",
+        "edit",
+        "Correct a record's payment method, category or description (never the amount or date)",
+        false,
+        false,
+    ),
     p("finance.delete", "Finance", "delete", "Delete transactions", false, false),
     p("finance.settings", "Finance", "manage", "Payment methods, categories and finance cuts", false, false),
     p("online_payments.manage", "Finance", "approve", "Reject and refund online payments", true, false),
@@ -105,6 +119,35 @@ pub const CATALOG: &[PermissionDef] = &[
     admin("audit.view", "Settings", "view", "Audit log"),
 ];
 
+/// Keys that were split into finer ones. A person's grant or deny on the old key
+/// still applies to each new key they have no row of their own for, so the split
+/// neither widens nor narrows what an admin had already set. `groups.manage` is no
+/// longer offered.
+pub const SPLITS: &[(&str, &[&str])] = &[(
+    "groups.manage",
+    &["groups.create", "groups.activate", "groups.renew", "groups.edit", "groups.remove_member", "groups.assign"],
+)];
+
+/// The old key a split key takes its default exception from, if any.
+pub fn split_from(key: &str) -> Option<&'static str> {
+    SPLITS.iter().find(|(_, news)| news.contains(&key)).map(|(old, _)| *old)
+}
+
+/// Exceptions carried over from an old key to the split keys with no row of their own.
+pub fn inherited(overrides: &[(String, String)]) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for (old, news) in SPLITS {
+        if let Some((_, effect)) = overrides.iter().find(|(k, _)| k == old) {
+            for new in *news {
+                if !overrides.iter().any(|(k, _)| k == new) {
+                    out.push((new.to_string(), effect.clone()));
+                }
+            }
+        }
+    }
+    out
+}
+
 pub fn find(key: &str) -> Option<&'static PermissionDef> {
     CATALOG.iter().find(|d| d.key == key)
 }
@@ -123,13 +166,15 @@ pub fn role_defaults(role: &str) -> HashSet<String> {
     }
 }
 
-/// Role defaults plus grants, minus denies. Unknown and admin-only keys are ignored.
+/// Role defaults plus grants, minus denies, including those carried over from a split
+/// key (see `SPLITS`). Unknown and admin-only keys are ignored.
 pub fn effective(role: &str, overrides: &[(String, String)]) -> HashSet<String> {
     if matches!(role, "admin" | "root") {
         return all();
     }
     let mut set = role_defaults(role);
-    for (key, effect) in overrides {
+    let carried = inherited(overrides);
+    for (key, effect) in overrides.iter().chain(carried.iter()) {
         match find(key) {
             Some(def) if !def.admin_only => match effect.as_str() {
                 "grant" => {
@@ -225,6 +270,33 @@ mod tests {
     }
 
     #[test]
+    fn group_defaults_and_split_carry_over() {
+        let staff = role_defaults("staff");
+        let sup = role_defaults("supervisor");
+        assert!(staff.contains("groups.renew"), "the desk can renew groups by default");
+        for key in ["groups.create", "groups.activate", "groups.edit", "groups.remove_member", "groups.assign"] {
+            assert!(!staff.contains(key), "{} is off for the desk by default", key);
+            assert!(sup.contains(key));
+        }
+        for (_, news) in SPLITS {
+            for k in *news {
+                assert!(find(k).is_some(), "{} is in the catalog", k);
+            }
+        }
+        // A desk account granted the old group key keeps every group action.
+        let set = effective("staff", &[o("groups.manage", "grant")]);
+        for k in ["groups.create", "groups.activate", "groups.renew", "groups.edit", "groups.remove_member", "groups.assign"] {
+            assert!(set.contains(k), "{} carried over", k);
+        }
+        // A supervisor denied it loses them, renewing included...
+        let set = effective("supervisor", &[o("groups.manage", "deny")]);
+        assert!(!set.contains("groups.renew") && !set.contains("groups.create"));
+        // ...unless they have a row of their own.
+        let set = effective("supervisor", &[o("groups.manage", "deny"), o("groups.renew", "grant")]);
+        assert!(set.contains("groups.renew") && !set.contains("groups.create"));
+    }
+
+    #[test]
     fn keys_are_unique() {
         let mut seen = HashSet::new();
         for d in CATALOG {
@@ -263,6 +335,16 @@ mod tests {
         for key in ["inventory.staff.view", "inventory.assets.view", "inventory.history.view"] {
             assert!(!staff.contains(key), "{} is not the desk's business by default", key);
             assert!(sup.contains(key));
+        }
+    }
+
+    #[test]
+    fn finance_corrections_are_off_until_an_admin_grants_them() {
+        for key in ["finance.reverse", "finance.edit.details"] {
+            assert!(!role_defaults("staff").contains(key), "{}", key);
+            assert!(!role_defaults("supervisor").contains(key), "{}", key);
+            assert!(role_defaults("admin").contains(key), "{}", key);
+            assert!(effective("supervisor", &[(key.to_string(), "grant".to_string())]).contains(key), "{}", key);
         }
     }
 

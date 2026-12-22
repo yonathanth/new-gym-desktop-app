@@ -789,11 +789,21 @@ fn handle_rtlog(
         };
 
         if !event.is_granted() {
-            let reason = if event.event == proto::RTLOG_EVENT_INVALID_TIMEZONE {
-                "no valid time rule"
+            // A member on a restricted-hours plan refused for the time rule came
+            // outside their hours; say which, so the desk can tell them.
+            let hours = if event.event == proto::RTLOG_EVENT_INVALID_TIMEZONE
+                && enrollment.subject_type == crate::service::device_sync::SUBJECT_MEMBER
+            {
+                crate::service::access_schedule::describe_for_member(&repo.pool, enrollment.subject_id).await
             } else {
-                "refused by the terminal"
+                None
             };
+            let reason_text = match &hours {
+                Some(h) => format!("outside their plan's hours, {}", h),
+                None if event.event == proto::RTLOG_EVENT_INVALID_TIMEZONE => "no valid time rule".to_string(),
+                None => "refused by the terminal".to_string(),
+            };
+            let reason = reason_text.as_str();
             device_log::warn(format!(
                 "{} #{} was refused at the door ({}, event {})",
                 enrollment.subject_type, enrollment.subject_id, reason, event.event
@@ -1331,6 +1341,15 @@ fn handle_devicecmd(
         tauri::async_runtime::block_on(async move {
             match device_access::complete(&repo.pool, id, return_code).await {
                 Ok(Some(record)) => {
+                    // Restricted-hours schedules show whether the terminal holds them.
+                    if record.kind == "timezone_upsert" {
+                        crate::service::access_schedule::record_terminal_result(
+                            &repo.pool,
+                            &record.payload,
+                            return_code,
+                        )
+                        .await;
+                    }
                     if return_code == 0 {
                         device_log::info(format!("Command #{} ({}) accepted", id, record.kind));
 

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import FreezeRuleEditor from "./FreezeRuleEditor";
 import { freezeRuleGet, freezeRuleSet, type FreezeRule } from "../api/tauri";
 import type { CreateServiceInput, GroupPricing, ServiceDto } from "../api/tauri";
-import { serviceCreate, serviceUpdate } from "../api/tauri";
+import { serviceCreate, serviceUpdate, accessScheduleList, serviceSetAccessSchedule, type AccessScheduleDto } from "../api/tauri";
 import ColorPicker from "./ColorPicker";
 import { sponsoredSet } from "../api/tauri";
 import { announceSponsoredChange, useSponsored } from "../hooks/useSponsored";
@@ -52,6 +52,26 @@ export default function ServiceModal({
     }
     freezeRuleGet("membership", initial.id).then(setFreezeRule).catch(() => {});
   }, [initial, open]);
+
+  // Door hours (off-peak): which schedule, if any, limits this plan.
+  const [schedules, setSchedules] = useState<AccessScheduleDto[]>([]);
+  const [scheduleId, setScheduleId] = useState<number | null>(null);
+  const [initialScheduleId, setInitialScheduleId] = useState<number | null>(null);
+  useEffect(() => {
+    if (!open) return;
+    accessScheduleList()
+      .then((list) => {
+        setSchedules(list);
+        const current = initial ? list.find((s) => s.service_ids.includes(initial.id))?.id ?? null : null;
+        setScheduleId(current);
+        setInitialScheduleId(current);
+      })
+      .catch(() => {
+        setSchedules([]);
+        setScheduleId(null);
+        setInitialScheduleId(null);
+      });
+  }, [initial, open]);
   const [maxUsage, setMaxUsage] = useState<number | "" | null>(null);
   const [usageType, setUsageType] = useState<"limited" | "unlimited">(
     "unlimited"
@@ -60,6 +80,8 @@ export default function ServiceModal({
   const [isGroup, setIsGroup] = useState(false);
   const [groupSize, setGroupSize] = useState<number | "">(2);
   const [groupPricing, setGroupPricing] = useState<GroupPricing>("total");
+  // "N or more": the size is a minimum and the price is always per person.
+  const [groupOpenEnded, setGroupOpenEnded] = useState(false);
   // status is fixed to active for now; no UI control
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -77,6 +99,7 @@ export default function ServiceModal({
       setIsGroup(initial.group_size != null);
       setGroupSize(initial.group_size ?? 2);
       setGroupPricing(initial.group_pricing ?? "total");
+      setGroupOpenEnded(!!initial.group_open_ended);
       // keep status always active for now
     } else {
       setName("");
@@ -90,6 +113,7 @@ export default function ServiceModal({
       setIsGroup(false);
       setGroupSize(2);
       setGroupPricing("total");
+      setGroupOpenEnded(false);
       // keep status always active for now
     }
   }, [initial, open]);
@@ -136,7 +160,8 @@ export default function ServiceModal({
             : null,
         usage_type: usageType,
         group_size: isGroup ? Number(groupSize) : null,
-        group_pricing: isGroup ? groupPricing : null,
+        group_pricing: isGroup ? (groupOpenEnded ? "per_person" : groupPricing) : null,
+        group_open_ended: isGroup && groupOpenEnded,
         // Editing must not quietly put an inactive plan back on sale.
         status: initial?.status === "inactive" ? "inactive" : "active",
       };
@@ -147,6 +172,9 @@ export default function ServiceModal({
         saved = await serviceCreate(payload);
       }
       await freezeRuleSet("membership", saved.id, freezeRule);
+      if (scheduleId !== initialScheduleId) {
+        await serviceSetAccessSchedule(saved.id, scheduleId);
+      }
       if (sponsored !== wasSponsored) {
         await sponsoredSet("service", saved.id, sponsored);
         announceSponsoredChange();
@@ -196,7 +224,7 @@ export default function ServiceModal({
           <label className="label">
             {!isGroup
               ? "Price (ETB)"
-              : groupPricing === "total"
+              : groupPricing === "total" && !groupOpenEnded
                 ? "Price for the whole group (ETB)"
                 : "Price per person (ETB)"}
           </label>
@@ -229,6 +257,7 @@ export default function ServiceModal({
         <div style={{ marginTop: 10 }}>
           <ColorPicker value={color} onChange={setColor} />
         </div>
+
 
         <div style={{ marginTop: 10 }}>
           <label className="label">Package Details & Perks</label>
@@ -302,6 +331,28 @@ export default function ServiceModal({
 
         <SponsoredToggle checked={sponsored} onChange={setSponsored} noun="plan" />
 
+        <div style={{ marginTop: 10 }}>
+          <label className="label">Door hours</label>
+          <select
+            className="select"
+            value={scheduleId ?? ""}
+            onChange={(e) => setScheduleId(e.target.value === "" ? null : Number(e.target.value))}
+            style={{ background: "var(--c-0c0c0e)", borderColor: "var(--c-27272e)" }}
+          >
+            <option value="">Any hour</option>
+            {schedules.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.name} · {s.summary}
+              </option>
+            ))}
+          </select>
+          <div style={{ fontSize: 12, color: "var(--c-94a3b8)", marginTop: 4 }}>
+            {schedules.length === 0
+              ? "For off-peak plans: add hours with the Door hours button on the Services page."
+              : "The door terminal lets people on this plan in only during these hours."}
+          </div>
+        </div>
+
         <div
           style={{
             marginTop: 14,
@@ -315,13 +366,34 @@ export default function ServiceModal({
             Group plan
           </label>
           <div style={{ fontSize: 12, color: "var(--c-94a3b8)", marginTop: 4 }}>
-            Only a group of exactly this many people can take it, registered together from the Groups page.
+            Only a group of this many people can take it, registered together from the Groups page.
             Each person is then managed on their own.
           </div>
           {isGroup && (
             <div style={{ display: "grid", gridTemplateColumns: "1fr 2fr", gap: 12, marginTop: 10 }}>
+              <div style={{ gridColumn: "1 / -1" }}>
+                <label className="label">Group size</label>
+                <div style={{ display: "flex", gap: 6, marginTop: 2 }}>
+                  <button
+                    type="button"
+                    className={`button ${groupOpenEnded ? "ghost" : ""}`}
+                    onClick={() => setGroupOpenEnded(false)}
+                    style={{ flex: 1, fontSize: 12, padding: "6px 8px" }}
+                  >
+                    Exactly this many
+                  </button>
+                  <button
+                    type="button"
+                    className={`button ${groupOpenEnded ? "" : "ghost"}`}
+                    onClick={() => setGroupOpenEnded(true)}
+                    style={{ flex: 1, fontSize: 12, padding: "6px 8px" }}
+                  >
+                    This many or more
+                  </button>
+                </div>
+              </div>
               <div>
-                <label className="label">People in the group</label>
+                <label className="label">{groupOpenEnded ? "At least" : "People in the group"}</label>
                 <input
                   type="number"
                   className="input"
@@ -332,6 +404,12 @@ export default function ServiceModal({
                   style={{ background: "var(--c-0c0c0e)", borderColor: "var(--c-27272e)" }}
                 />
               </div>
+              {groupOpenEnded ? (
+                <div style={{ fontSize: 12, color: "var(--c-94a3b8)", alignSelf: "end", paddingBottom: 8 }}>
+                  Priced per person, so the charge follows how many people join
+                  ({Number(groupSize) || 2}+ people).
+                </div>
+              ) : (
               <div>
                 <label className="label">The price is</label>
                 <div style={{ display: "flex", gap: 6, marginTop: 2 }}>
@@ -353,8 +431,9 @@ export default function ServiceModal({
                   </button>
                 </div>
               </div>
+              )}
               <div style={{ gridColumn: "1 / -1", fontSize: 12, color: "var(--c-94a3b8)" }}>
-                {groupPricing === "total"
+                {groupPricing === "total" && !groupOpenEnded
                   ? "Recorded as one payment for the group."
                   : "Recorded as one payment for each person."}
               </div>

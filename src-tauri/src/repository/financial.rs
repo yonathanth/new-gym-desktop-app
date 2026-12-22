@@ -1105,6 +1105,8 @@ pub struct TransactionSummaryGroup {
     pub service_id: Option<i64>,
     pub additional_service_id: Option<i64>,
     pub usage_service_id: Option<i64>,
+    /// Books a reversed amount again. The original already had its cuts taken.
+    pub undoes_reversal: bool,
     pub count: i64,
 }
 
@@ -1122,6 +1124,7 @@ pub async fn summarize_transactions(
     // The same filters as `list_transactions`, so the cards always describe the table.
     let mut qb = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
         "SELECT t.transaction_type, t.amount, t.service_id, t.additional_service_id, t.usage_service_id, \
+                (t.transaction_type = 'income' AND t.reference_transaction_id IS NOT NULL) AS undoes_reversal, \
                 COUNT(*) AS count FROM finance_transaction t WHERE 1=1",
     );
     if let Some(tt) = transaction_type {
@@ -1152,7 +1155,7 @@ pub async fn summarize_transactions(
     if let Some(ec) = expense_category_id {
         qb.push(" AND t.expense_category_id = ").push_bind(ec);
     }
-    qb.push(" GROUP BY t.transaction_type, t.amount, t.service_id, t.additional_service_id, t.usage_service_id");
+    qb.push(" GROUP BY t.transaction_type, t.amount, t.service_id, t.additional_service_id, t.usage_service_id, undoes_reversal");
     qb.build_query_as::<TransactionSummaryGroup>().fetch_all(pool).await
 }
 

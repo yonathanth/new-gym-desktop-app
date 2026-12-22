@@ -223,9 +223,36 @@ pub async fn queue_subject_sync(
     // Only for members who should currently be allowed in; a blocked member's lapsed
     // validity window does the work, and re-authorising them would be contradictory.
     if state.enabled {
+        // A plan with restricted hours (off-peak) names its own rule; the terminal
+        // then turns the member away outside those hours by its own clock.
+        let time_rule = if subject_type == SUBJECT_MEMBER {
+            crate::service::access_schedule::time_rule_for_member(&repo_ctx.pool, subject_id)
+                .await
+                .and_then(|r| u8::try_from(r).ok())
+                .unwrap_or(ALWAYS_TIME_RULE)
+        } else {
+            ALWAYS_TIME_RULE
+        };
+        // Clear whatever grant the terminal already holds first: an update adds a
+        // grant instead of replacing it, so a member moved onto restricted hours would
+        // otherwise keep the always-open rule too. Commands go out in queue order, so
+        // the new grant always follows the delete.
+        device_access::enqueue(
+            &repo_ctx.pool,
+            NewCommand {
+                terminal_id: terminal.id,
+                class: CLASS_DURABLE,
+                kind: "user_unauthorize",
+                payload: &proto::ac_user_unauthorize(&enrollment.device_pin),
+                subject_type: Some(subject_type),
+                subject_id: Some(subject_id),
+                expires_at: None,
+            },
+        )
+        .await?;
         let authorize = proto::ac_user_authorize(
             &enrollment.device_pin,
-            ALWAYS_TIME_RULE,
+            time_rule,
             MAIN_DOOR_ID,
         );
         device_access::enqueue(
@@ -257,6 +284,66 @@ pub async fn queue_subject_sync(
         state.reason.as_str()
     );
     Ok(true)
+}
+
+/// Writes one restricted-hours schedule to the terminal as Time Rule `rule`.
+///
+/// An older write of the same rule still waiting in the queue is dropped: only the
+/// newest hours should reach the device. A no-op without an active terminal; the
+/// rules are written again on every reconciliation, so one missed here catches up.
+pub async fn queue_time_rule(
+    repo_ctx: &RepositoryContext,
+    rule: i64,
+    windows: &crate::service::access_schedule::Windows,
+) -> Result<bool, DeviceSyncError> {
+    let Some(terminal) = maybe_terminal(repo_ctx).await? else {
+        return Ok(false);
+    };
+    queue_time_rule_for(repo_ctx, terminal.id, rule, windows).await?;
+    Ok(true)
+}
+
+async fn queue_time_rule_for(
+    repo_ctx: &RepositoryContext,
+    terminal_id: i64,
+    rule: i64,
+    windows: &crate::service::access_schedule::Windows,
+) -> Result<(), DeviceSyncError> {
+    let rule_u8 = u8::try_from(rule)
+        .map_err(|_| DeviceSyncError::Validation(format!("time rule {} is out of range", rule)))?;
+    let payload = proto::ac_timezone_upsert(rule_u8, &crate::service::access_schedule::to_week(windows));
+    sqlx::query(
+        "UPDATE device_command SET state = 'expired', updated_at = CURRENT_TIMESTAMP \
+         WHERE terminal_id = ? AND kind = 'timezone_upsert' AND state = 'queued' AND payload LIKE ?",
+    )
+    .bind(terminal_id)
+    .bind(format!("DATA UPDATE timezone TimezoneId={}\t%", rule_u8))
+    .execute(&repo_ctx.pool)
+    .await?;
+    device_access::enqueue(
+        &repo_ctx.pool,
+        NewCommand {
+            terminal_id,
+            class: CLASS_DURABLE,
+            kind: "timezone_upsert",
+            payload: &payload,
+            subject_type: None,
+            subject_id: None,
+            expires_at: None,
+        },
+    )
+    .await?;
+    Ok(())
+}
+
+pub async fn queue_time_rule_quiet(
+    repo_ctx: &RepositoryContext,
+    rule: i64,
+    windows: &crate::service::access_schedule::Windows,
+) {
+    if let Err(e) = queue_time_rule(repo_ctx, rule, windows).await {
+        log::warn!("Could not queue time rule {} for the terminal: {}", rule, e);
+    }
 }
 
 /// Best-effort variant for call sites that must not fail because of the door device.
@@ -871,6 +958,20 @@ pub async fn reconcile_all(
         },
     )
     .await?;
+
+    // Restricted-hours schedules (off-peak). A terminal that was reset or replaced has
+    // lost them, and members authorised against a missing rule would be refused at
+    // every hour, so they are written on every pass: one command per schedule.
+    match crate::service::access_schedule::all_rules(&repo_ctx.pool).await {
+        Ok(rules) => {
+            for (rule, windows) in rules {
+                if let Err(e) = queue_time_rule_for(repo_ctx, terminal.id, rule, &windows).await {
+                    result.errors.push(format!("could not queue time rule {}: {}", rule, e));
+                }
+            }
+        }
+        Err(e) => result.errors.push(format!("could not read the restricted-hours schedules: {}", e)),
+    }
 
     // Deliberately no roster push.
     //

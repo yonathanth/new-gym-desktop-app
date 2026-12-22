@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   staffList,
   staffCount,
@@ -46,6 +46,88 @@ function formatTime(iso: string): string {
   }
 }
 
+/** One person's scans on one day, oldest first. */
+interface ScanGroup {
+  key: string;
+  staffId: number;
+  name: string;
+  scans: StaffAttendanceRecordDto[];
+}
+
+/** One group per person per local day, in the order each is first met. */
+function groupScans(records: StaffAttendanceRecordDto[]): ScanGroup[] {
+  const groups = new Map<string, ScanGroup>();
+  for (const r of records) {
+    const d = new Date(r.scanned_at);
+    const key = `${r.staff_id}-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    const g = groups.get(key);
+    if (g) g.scans.push(r);
+    else groups.set(key, { key, staffId: r.staff_id, name: r.full_name, scans: [r] });
+  }
+  const at = (r: StaffAttendanceRecordDto) => new Date(r.scanned_at).getTime();
+  for (const g of groups.values()) g.scans.sort((a, b) => at(a) - at(b));
+  return [...groups.values()];
+}
+
+/**
+ * A day's first scan as In and its last as Out, with the scans between them behind a
+ * button. A single scan is an In with no Out.
+ */
+function ScanGroupRow({ group, lead, leadCols, padding }: { group: ScanGroup; lead: ReactNode; leadCols: number; padding: string }) {
+  const [open, setOpen] = useState(false);
+  const { scans } = group;
+  const between = scans.slice(1, -1);
+  const time: React.CSSProperties = { padding, color: "var(--c-cbd5e1)", fontFamily: "monospace", fontSize: 13, whiteSpace: "nowrap" };
+  return (
+    <>
+      <tr style={{ borderBottom: open ? "none" : "1px solid var(--c-222228)" }}>
+        {lead}
+        <td style={time}>{formatTime(scans[0].scanned_at)}</td>
+        <td style={time}>
+          {scans.length > 1 ? formatTime(scans[scans.length - 1].scanned_at) : <span style={{ color: "var(--c-64748b)" }}>—</span>}
+        </td>
+        <td style={{ padding, textAlign: "right" }}>
+          {between.length > 0 && (
+            <button
+              type="button"
+              className="button ghost"
+              aria-expanded={open}
+              onClick={() => setOpen((o) => !o)}
+              style={{ fontSize: 12, padding: "3px 10px", whiteSpace: "nowrap" }}
+            >
+              {open ? "Hide" : `+${between.length} more`}
+            </button>
+          )}
+        </td>
+      </tr>
+      {open && (
+        <tr style={{ borderBottom: "1px solid var(--c-222228)" }}>
+          <td colSpan={leadCols + 3} style={{ padding: "0 14px 12px" }}>
+            <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6, fontSize: 12, color: "var(--c-94a3b8)" }}>
+              Scans in between:
+              {between.map((r) => (
+                <span
+                  key={r.id}
+                  style={{
+                    fontFamily: "monospace",
+                    color: "var(--c-cbd5e1)",
+                    background: "var(--c-0c0c0e)",
+                    border: "1px solid var(--c-27272e)",
+                    borderRadius: 6,
+                    padding: "2px 8px",
+                  }}
+                >
+                  {formatTime(r.scanned_at)}
+                </span>
+              ))}
+            </div>
+          </td>
+        </tr>
+      )}
+    </>
+  );
+}
+
 export default function StaffPage() {
   const { mode } = useCalendar();
   const calendar = useMemo(() => ({ calendar: mode as "gc" | "et" }), [mode]);
@@ -73,6 +155,7 @@ export default function StaffPage() {
     mode === "gc" ? todayLocalISO() : formatDateForInput(new Date(), calendar)
   );
   const [dailyRecords, setDailyRecords] = useState<StaffAttendanceRecordDto[]>([]);
+  const dailyGroups = useMemo(() => groupScans(dailyRecords), [dailyRecords]);
   const [dailyLoading, setDailyLoading] = useState(false);
   const [todayAttendanceCount, setTodayAttendanceCount] = useState<number>(0);
 
@@ -502,7 +585,7 @@ export default function StaffPage() {
             </div>
 
             <span style={{ fontSize: 13, color: "var(--c-94a3b8)" }}>
-              {dailyRecords.length} check-in log(s) for {dateInput || "selected day"}
+              {dailyGroups.length} staff present · {dailyRecords.length} {dailyRecords.length === 1 ? "scan" : "scans"} on {dateInput || "selected day"}
             </span>
           </div>
 
@@ -522,47 +605,38 @@ export default function StaffPage() {
                 >
                   <th style={{ padding: "12px 14px", width: "10%", minWidth: 60 }}>#</th>
                   <th style={{ padding: "12px 14px", width: "42%", minWidth: 180 }}>Staff Member Name</th>
-                  <th style={{ padding: "12px 14px", width: "28%", minWidth: 150 }}>Check-in Timestamp</th>
-                  <th style={{ padding: "12px 14px", width: "20%", minWidth: 100 }}>Status</th>
+                  <th style={{ padding: "12px 14px", width: "16%", minWidth: 90 }}>In</th>
+                  <th style={{ padding: "12px 14px", width: "16%", minWidth: 90 }}>Out</th>
+                  <th style={{ padding: "12px 14px", width: "16%", minWidth: 100 }} />
                 </tr>
               </thead>
               <tbody>
                 {dailyLoading ? (
                   <tr>
-                    <td colSpan={4} style={{ padding: "36px 16px", textAlign: "center", color: "var(--c-94a3b8)", fontSize: 13 }}>
+                    <td colSpan={5} style={{ padding: "36px 16px", textAlign: "center", color: "var(--c-94a3b8)", fontSize: 13 }}>
                       Loading daily logs...
                     </td>
                   </tr>
                 ) : dailyRecords.length === 0 ? (
                   <tr>
-                    <td colSpan={4} style={{ padding: "36px 16px", textAlign: "center", color: "var(--c-94a3b8)", fontSize: 13 }}>
+                    <td colSpan={5} style={{ padding: "36px 16px", textAlign: "center", color: "var(--c-94a3b8)", fontSize: 13 }}>
                       No staff attendance records logged for this date.
                     </td>
                   </tr>
                 ) : (
-                  dailyRecords.map((r, i) => (
-                    <tr
-                      key={r.id}
-                      style={{
-                        borderBottom: "1px solid var(--c-222228)",
-                        transition: "background 100ms ease",
-                      }}
-                    >
-                      <td style={{ padding: "12px 14px", color: "var(--c-94a3b8)", fontFamily: "monospace", fontSize: 12 }}>
-                        {i + 1}
-                      </td>
-                      <td style={{ padding: "12px 14px", fontWeight: 600, color: "var(--c-ffffff)", fontSize: 13.5 }}>
-                        {r.full_name}
-                      </td>
-                      <td style={{ padding: "12px 14px", color: "var(--c-cbd5e1)", fontSize: 13, fontFamily: "monospace" }}>
-                        {formatTime(r.scanned_at)}
-                      </td>
-                      <td style={{ padding: "12px 14px" }}>
-                        <span style={{ fontSize: 12, fontWeight: 600, color: "var(--c-4ade80)" }}>
-                          Present
-                        </span>
-                      </td>
-                    </tr>
+                  dailyGroups.map((g, i) => (
+                    <ScanGroupRow
+                      key={g.key}
+                      group={g}
+                      leadCols={2}
+                      padding="12px 14px"
+                      lead={
+                        <>
+                          <td style={{ padding: "12px 14px", color: "var(--c-94a3b8)", fontFamily: "monospace", fontSize: 12 }}>{i + 1}</td>
+                          <td style={{ padding: "12px 14px", fontWeight: 600, color: "var(--c-ffffff)", fontSize: 13.5 }}>{g.name}</td>
+                        </>
+                      }
+                    />
                   ))
                 )}
               </tbody>
@@ -729,7 +803,7 @@ export default function StaffPage() {
   );
 }
 
-/** Check-ins per page in the attendance history. */
+/** Days per page in the attendance history. */
 const HISTORY_PAGE_SIZE = 10;
 
 function AttendanceHistoryModal({
@@ -771,6 +845,8 @@ function AttendanceHistoryModal({
   const [fromDate, setFromDate] = useState(() => getMonthRange().from);
   const [toDate, setToDate] = useState(() => getMonthRange().to);
   const [records, setRecords] = useState<StaffAttendanceRecordDto[]>([]);
+  // Newest day first; the records already arrive newest first.
+  const days = useMemo(() => groupScans(records), [records]);
   const [daysInfo, setDaysInfo] = useState<{ days_with_attendance: number; total_days_in_range: number } | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -846,7 +922,7 @@ function AttendanceHistoryModal({
               Attendance History: {staffName}
             </h3>
             <span style={{ fontSize: 12, color: "var(--c-94a3b8)" }}>
-              Biometric check-in record log
+              First scan in and last scan out for each day
             </span>
           </div>
           <button className="button ghost" onClick={onClose} style={{ padding: "4px 8px", fontSize: 13 }}>
@@ -939,46 +1015,47 @@ function AttendanceHistoryModal({
                 }}
               >
                 <th style={{ padding: "10px 12px" }}>Date</th>
-                <th style={{ padding: "10px 12px" }}>Time</th>
-                <th style={{ padding: "10px 12px" }}>Status</th>
+                <th style={{ padding: "10px 12px" }}>In</th>
+                <th style={{ padding: "10px 12px" }}>Out</th>
+                <th style={{ padding: "10px 12px" }} />
               </tr>
             </thead>
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan={3} style={{ padding: 24, textAlign: "center", color: "var(--c-94a3b8)", fontSize: 13 }}>
+                  <td colSpan={4} style={{ padding: 24, textAlign: "center", color: "var(--c-94a3b8)", fontSize: 13 }}>
                     Loading history...
                   </td>
                 </tr>
               ) : records.length === 0 ? (
                 <tr>
-                  <td colSpan={3} style={{ padding: 24, textAlign: "center", color: "var(--c-94a3b8)", fontSize: 13 }}>
+                  <td colSpan={4} style={{ padding: 24, textAlign: "center", color: "var(--c-94a3b8)", fontSize: 13 }}>
                     No check-ins recorded in this date range.
                   </td>
                 </tr>
               ) : (
-                records.slice(page * HISTORY_PAGE_SIZE, (page + 1) * HISTORY_PAGE_SIZE).map((r) => (
-                  <tr key={r.id} style={{ borderBottom: "1px solid var(--c-222228)" }}>
-                    <td style={{ padding: "10px 12px", color: "var(--c-ffffff)", fontSize: 13 }}>
-                      {formatDate(r.scanned_at, calendar)}
-                    </td>
-                    <td style={{ padding: "10px 12px", color: "var(--c-cbd5e1)", fontFamily: "monospace", fontSize: 13 }}>
-                      {formatTime(r.scanned_at)}
-                    </td>
-                    <td style={{ padding: "10px 12px", fontSize: 12, fontWeight: 600, color: "var(--c-4ade80)" }}>
-                      Present
-                    </td>
-                  </tr>
+                days.slice(page * HISTORY_PAGE_SIZE, (page + 1) * HISTORY_PAGE_SIZE).map((g) => (
+                  <ScanGroupRow
+                    key={g.key}
+                    group={g}
+                    leadCols={1}
+                    padding="10px 12px"
+                    lead={
+                      <td style={{ padding: "10px 12px", color: "var(--c-ffffff)", fontSize: 13 }}>
+                        {formatDate(g.scans[0].scanned_at, calendar)}
+                      </td>
+                    }
+                  />
                 ))
               )}
             </tbody>
           </table>
         </div>
 
-        {records.length > HISTORY_PAGE_SIZE && (
+        {days.length > HISTORY_PAGE_SIZE && (
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: 10, gap: 10 }}>
             <span style={{ fontSize: 12, color: "var(--c-94a3b8)" }}>
-              {page * HISTORY_PAGE_SIZE + 1}–{Math.min(records.length, (page + 1) * HISTORY_PAGE_SIZE)} of {records.length} check-ins
+              {page * HISTORY_PAGE_SIZE + 1}–{Math.min(days.length, (page + 1) * HISTORY_PAGE_SIZE)} of {days.length} days
             </span>
             <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
               <button
@@ -991,12 +1068,12 @@ function AttendanceHistoryModal({
                 ‹ Newer
               </button>
               <span style={{ fontSize: 12, color: "var(--c-94a3b8)" }}>
-                {page + 1} / {Math.ceil(records.length / HISTORY_PAGE_SIZE)}
+                {page + 1} / {Math.ceil(days.length / HISTORY_PAGE_SIZE)}
               </span>
               <button
                 type="button"
                 className="button ghost"
-                disabled={(page + 1) * HISTORY_PAGE_SIZE >= records.length}
+                disabled={(page + 1) * HISTORY_PAGE_SIZE >= days.length}
                 onClick={() => setPage((p) => p + 1)}
                 style={{ fontSize: 12, padding: "4px 10px" }}
               >

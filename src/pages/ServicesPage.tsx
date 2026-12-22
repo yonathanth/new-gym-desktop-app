@@ -20,6 +20,8 @@ import {
   DISCOUNTS_CHANGED_EVENT,
 } from "../api/tauri";
 import ServiceModal from "../components/ServiceModal";
+import AccessSchedulesModal from "../components/AccessSchedulesModal";
+import { accessScheduleList, type AccessScheduleDto } from "../api/tauri";
 import AdditionalServiceModal from "../components/AdditionalServiceModal";
 import UsageServiceModal from "../components/UsageServiceModal";
 import CatalogDeleteModal from "../components/CatalogDeleteModal";
@@ -183,11 +185,24 @@ export default function ServicesPage() {
       });
   };
 
+  // Door hours (off-peak plans): which plans are limited, for the badge on each row.
+  const [showDoorHours, setShowDoorHours] = useState(false);
+  const [doorHours, setDoorHours] = useState<AccessScheduleDto[]>([]);
+  async function loadDoorHours() {
+    try {
+      setDoorHours(await accessScheduleList());
+    } catch {
+      setDoorHours([]);
+    }
+  }
+  const doorHoursFor = (serviceId: number) => doorHours.find((h) => h.service_ids.includes(serviceId));
+
   useEffect(() => {
     loadMemberships();
     loadAddons();
     loadUsageServices();
     loadDiscounts();
+    loadDoorHours();
   }, []);
 
   // The Discounts tab edits its own copy, so without this the badges on the other
@@ -377,17 +392,28 @@ export default function ServicesPage() {
           </button>
         </div>
 
-        {!canCreate ? null : currentTab === "memberships" ? (
-          <button
-            className="button"
-            onClick={() => {
-              setEditing(null);
-              setOpenModal(true);
-            }}
-            style={{ fontSize: 13, padding: "8px 16px", fontWeight: 600 }}
-          >
-            + Add Membership Package
-          </button>
+        {!canCreate ? (
+          currentTab === "memberships" && canEdit ? (
+            <button className="button ghost" onClick={() => setShowDoorHours(true)} style={{ fontSize: 13, padding: "8px 16px" }}>
+              Door hours
+            </button>
+          ) : null
+        ) : currentTab === "memberships" ? (
+          <div style={{ display: "flex", gap: 8 }}>
+            <button className="button ghost" onClick={() => setShowDoorHours(true)} style={{ fontSize: 13, padding: "8px 16px" }}>
+              Door hours
+            </button>
+            <button
+              className="button"
+              onClick={() => {
+                setEditing(null);
+                setOpenModal(true);
+              }}
+              style={{ fontSize: 13, padding: "8px 16px", fontWeight: 600 }}
+            >
+              + Add Membership Package
+            </button>
+          </div>
         ) : currentTab === "addons" ? (
           <button
             className="button"
@@ -553,7 +579,14 @@ export default function ServicesPage() {
                             {s.group_size != null && (
                               <Badge tone="accent">
                                 <span style={{ textTransform: "none" }}>
-                                  Group of {s.group_size} · {s.group_pricing === "per_person" ? "priced per person" : "priced for the group"}
+                                  Group of {s.group_size}{s.group_open_ended ? "+" : ""} · {s.group_pricing === "per_person" || s.group_open_ended ? "priced per person" : "priced for the group"}
+                                </span>
+                              </Badge>
+                            )}
+                            {doorHoursFor(s.id) && (
+                              <Badge tone="warn">
+                                <span style={{ textTransform: "none" }} title={doorHoursFor(s.id)!.summary}>
+                                  {doorHoursFor(s.id)!.name} · {doorHoursFor(s.id)!.summary}
                                 </span>
                               </Badge>
                             )}
@@ -1075,8 +1108,22 @@ export default function ServicesPage() {
           setOpenModal(false);
           setEditing(null);
         }}
-        onSaved={loadMemberships}
+        onSaved={() => {
+          loadMemberships();
+          loadDoorHours();
+        }}
       />
+
+      {showDoorHours && (
+        <AccessSchedulesModal
+          plans={items}
+          canEdit={canEdit}
+          onClose={() => {
+            setShowDoorHours(false);
+            loadDoorHours();
+          }}
+        />
+      )}
 
       <AdditionalServiceModal
         open={openAddonModal}

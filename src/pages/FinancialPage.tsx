@@ -25,7 +25,17 @@ import { useMemberSearch } from "../hooks/useMemberSearch";
 import { useAuth } from "../AuthContext";
 import TransactionModal from "../components/TransactionModal";
 import ReturnModal from "../components/ReturnModal";
-import { financeDataSince, transactionGet, transactionNoteCounts, transactionReturns, type FinanceDataSince } from "../api/tauri";
+import CorrectDetailsModal from "../components/CorrectDetailsModal";
+import UndoReversalModal from "../components/UndoReversalModal";
+import {
+  financeDataSince,
+  transactionGet,
+  transactionNoteCounts,
+  transactionReturns,
+  transactionReversalUndoState,
+  type FinanceDataSince,
+  type ReversalUndoDto,
+} from "../api/tauri";
 import TransactionNotes from "../components/TransactionNotes";
 import FinanceFromTag from "../components/FinanceFromTag";
 
@@ -167,11 +177,16 @@ export interface ComputedTransactionBreakdown {
 }
 
 export function computeTransactionCuts(
-  tx: Pick<TransactionDto, "transaction_type" | "amount" | "service_id" | "additional_service_id" | "usage_service_id">,
+  tx: Pick<TransactionDto, "transaction_type" | "amount" | "service_id" | "additional_service_id" | "usage_service_id"> & {
+    reference_transaction_id?: number | null;
+    undoes_reversal?: boolean;
+  },
   activeCuts: FinanceCutDto[]
 ): ComputedTransactionBreakdown {
   const isIncome = tx.transaction_type === "income" || tx.transaction_type === "positive_return";
-  if (!isIncome || activeCuts.length === 0 || tx.amount <= 0) {
+  // An undone reversal books the amount again; its cuts were taken on the original.
+  const undoes = tx.undoes_reversal || (tx.transaction_type === "income" && tx.reference_transaction_id != null);
+  if (!isIncome || undoes || activeCuts.length === 0 || tx.amount <= 0) {
     return {
       gross: tx.amount,
       appliedCuts: [],
@@ -247,6 +262,11 @@ export default function FinancialPage() {
   const [detailReturns, setDetailReturns] = useState<TransactionDto[]>([]);
   const [detailOriginal, setDetailOriginal] = useState<TransactionDto | null>(null);
   const [returnFor, setReturnFor] = useState<TransactionDto | null>(null);
+  // Payment method, category or description put right; never the amount or date.
+  const [correctFor, setCorrectFor] = useState<TransactionDto | null>(null);
+  const [undoFor, setUndoFor] = useState<TransactionDto | null>(null);
+  // Undo state of the reversals in view, by the reversal's id.
+  const [undoStates, setUndoStates] = useState<Record<number, ReversalUndoDto>>({});
   const [refreshKey, setRefreshKey] = useState(0);
   const [page, setPage] = useState(0);
   const [limit, setLimit] = useState(20);
@@ -622,7 +642,7 @@ export default function FinancialPage() {
         lines.push(`Filters: ${filterSummary}`);
         lines.push("");
         lines.push(
-          `Summary: Gross Income: ${exportTotals.gross.toFixed(2)} ETB | Finance Cuts: -${exportTotals.cuts.toFixed(2)} ETB | Net Income: ${exportTotals.netIncome.toFixed(2)} ETB | Total Expense: ${exportTotals.expense.toFixed(2)} ETB | Net Profit: ${exportTotals.netProfit.toFixed(2)} ETB`
+          `Summary: Gross Income: ${exportTotals.gross.toFixed(2)} ETB | Finance Cuts: -${exportTotals.cuts.toFixed(2)} ETB | Net Income: ${exportTotals.netIncome.toFixed(2)} ETB | Outflows: ${exportTotals.expense.toFixed(2)} ETB | Net Profit: ${exportTotals.netProfit.toFixed(2)} ETB`
         );
         lines.push("");
         lines.push("ID,Date,Type,Description,Member,Payment Method,Category,Gross (ETB),Applied Cuts (ETB),Net (ETB),Status");
@@ -688,7 +708,7 @@ export default function FinancialPage() {
             y -= 16;
 
             page.drawText(
-              `Gross Income: ${exportTotals.gross.toFixed(2)} ETB  |  Cuts: -${exportTotals.cuts.toFixed(2)} ETB  |  Net Income: ${exportTotals.netIncome.toFixed(2)} ETB  |  Expense: ${exportTotals.expense.toFixed(2)} ETB  |  Net Profit: ${exportTotals.netProfit.toFixed(2)} ETB`,
+              `Gross Income: ${exportTotals.gross.toFixed(2)} ETB  |  Cuts: -${exportTotals.cuts.toFixed(2)} ETB  |  Net Income: ${exportTotals.netIncome.toFixed(2)} ETB  |  Outflows: ${exportTotals.expense.toFixed(2)} ETB  |  Net Profit: ${exportTotals.netProfit.toFixed(2)} ETB`,
               {
                 x: margin,
                 y,
@@ -777,9 +797,21 @@ export default function FinancialPage() {
     setDetailReturns([]);
     setDetailOriginal(null);
     if (!tx) return;
+    const loadUndo = (id: number) =>
+      transactionReversalUndoState(id)
+        .then((s) => setUndoStates((all) => ({ ...all, [id]: s })))
+        .catch(() => {});
     if (tx.transaction_type === "income" || tx.transaction_type === "expense") {
-      transactionReturns(tx.id).then(setDetailReturns).catch(() => setDetailReturns([]));
-    } else if (tx.reference_transaction_id) {
+      transactionReturns(tx.id)
+        .then((list) => {
+          setDetailReturns(list);
+          list.forEach((r) => void loadUndo(r.id));
+        })
+        .catch(() => setDetailReturns([]));
+    } else {
+      void loadUndo(tx.id);
+    }
+    if (tx.reference_transaction_id) {
       transactionGet(tx.reference_transaction_id).then(setDetailOriginal).catch(() => setDetailOriginal(null));
     }
   };
@@ -1032,7 +1064,7 @@ export default function FinancialPage() {
         {activeCuts.length > 0 && (
           <SummaryCard label="Net Income" value={totals.netIncome} color="var(--c-38bdf8)" />
         )}
-        <SummaryCard label="Total Expenses" value={totals.expenses} color="var(--c-f87171)" />
+        <SummaryCard label="Outflows" value={totals.expenses} color="var(--c-f87171)" />
         <SummaryCard
           label="Net Profit"
           value={totals.netProfit}
@@ -1850,15 +1882,28 @@ export default function FinancialPage() {
 
             {/* Returns recorded against this income or expense. */}
             {(detailsTransaction.transaction_type === "income" || detailsTransaction.transaction_type === "expense") && (
-              <ReturnsSection record={detailsTransaction} returns={detailReturns} calendar={calendar} onOpen={setDetailsTransaction} />
+              <ReturnsSection record={detailsTransaction} returns={detailReturns} undoStates={undoStates} calendar={calendar} onOpen={setDetailsTransaction} />
             )}
 
             <TransactionNotes
+              key={`${detailsTransaction.id}-${noteCounts[detailsTransaction.id] ?? 0}`}
               transactionId={detailsTransaction.id}
               onAdded={() => setNoteCounts((c) => ({ ...c, [detailsTransaction.id]: (c[detailsTransaction.id] ?? 0) + 1 }))}
             />
 
-            {/* A return links back to the record it returns. */}
+            {/* A reversal that was undone links to the record that put the money back. */}
+            {undoStates[detailsTransaction.id]?.undone_by && (
+              <button
+                type="button"
+                className="button ghost"
+                onClick={() => setDetailsTransaction(undoStates[detailsTransaction.id].undone_by)}
+                style={{ marginTop: 14, width: "100%" }}
+              >
+                Undone by #{undoStates[detailsTransaction.id].undone_by?.id} ›
+              </button>
+            )}
+
+            {/* A return links back to the record it returns, an undo to the reversal it undid. */}
             {detailOriginal && (
               <button
                 type="button"
@@ -1877,7 +1922,9 @@ export default function FinancialPage() {
                   gap: 2,
                 }}
               >
-                <span style={{ fontSize: 11, color: "var(--c-64748b)", textTransform: "uppercase", letterSpacing: "0.04em", fontWeight: 700 }}>Reverses</span>
+                <span style={{ fontSize: 11, color: "var(--c-64748b)", textTransform: "uppercase", letterSpacing: "0.04em", fontWeight: 700 }}>
+                  {detailsTransaction.transaction_type === "income" || detailsTransaction.transaction_type === "expense" ? "Undoes" : "Reverses"}
+                </span>
                 <span style={{ fontSize: 13, color: "var(--c-ffffff)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                   #{detailOriginal.id} · {detailOriginal.description} · {detailOriginal.amount.toFixed(2)} ETB ›
                 </span>
@@ -1885,7 +1932,7 @@ export default function FinancialPage() {
             )}
 
             <div style={{ display: "flex", gap: 8, marginTop: 18 }}>
-              {/* Reverse button switched off for now (not decided yet). Uncomment to bring it back.
+              {/* A wrong amount, a duplicate or money given back: reverse all or part of it. */}
               {can("finance.reverse") && (detailsTransaction.transaction_type === "income" || detailsTransaction.transaction_type === "expense") && (() => {
                 const left = detailsTransaction.amount - detailReturns.reduce((sum, r) => sum + r.amount, 0);
                 const isInc = detailsTransaction.transaction_type === "income";
@@ -1901,13 +1948,63 @@ export default function FinancialPage() {
                   </button>
                 );
               })()}
-              */}
+              {/* A reversal made by mistake: put the amount back, keeping every record. */}
+              {can("finance.reverse") && undoStates[detailsTransaction.id] && !undoStates[detailsTransaction.id].undone_by && (
+                <button
+                  className="button ghost"
+                  disabled={!undoStates[detailsTransaction.id].can_undo}
+                  title={undoStates[detailsTransaction.id].why_not ?? "Reversed by mistake? This puts the amount back"}
+                  onClick={() => setUndoFor(detailsTransaction)}
+                  style={{ flex: 1 }}
+                >
+                  Undo reversal
+                </button>
+              )}
+              {/* The wrong payment method, category or description: correct it in place. */}
+              {can("finance.edit.details") && (
+                <button
+                  className="button ghost"
+                  title="Payment method, category or description. The amount and date stay as they are."
+                  onClick={() => setCorrectFor(detailsTransaction)}
+                  style={{ flex: 1 }}
+                >
+                  Correct details
+                </button>
+              )}
               <button className="button" onClick={() => setDetailsTransaction(null)} style={{ flex: 1 }}>
                 Close
               </button>
             </div>
           </div>
         </div>
+      )}
+
+      {correctFor && (
+        <CorrectDetailsModal
+          record={correctFor}
+          paymentMethods={paymentMethods}
+          incomeCategories={incomeCategories}
+          expenseCategories={expenseCategories}
+          onClose={() => setCorrectFor(null)}
+          onSaved={(tx) => {
+            setCorrectFor(null);
+            setDetailsTransaction(tx);
+            setNoteCounts((c) => ({ ...c, [tx.id]: (c[tx.id] ?? 0) + 1 }));
+            setRefreshKey((k) => k + 1);
+          }}
+        />
+      )}
+
+      {undoFor && (
+        <UndoReversalModal
+          reversal={undoFor}
+          onClose={() => setUndoFor(null)}
+          onSaved={() => {
+            setUndoFor(null);
+            loadDetailLinks(detailsTransaction);
+            setRefreshKey((k) => k + 1);
+          }}
+        />
       )}
 
       {returnFor && (
@@ -1939,17 +2036,20 @@ function NoteIcon() {
 function ReturnsSection({
   record,
   returns,
+  undoStates,
   calendar,
   onOpen,
 }: {
   record: TransactionDto;
   returns: TransactionDto[];
+  undoStates: Record<number, ReversalUndoDto>;
   calendar: { calendar: "gc" | "et" };
   onOpen: (tx: TransactionDto) => void;
 }) {
   const isInc = record.transaction_type === "income";
   const returned = returns.reduce((sum, r) => sum + r.amount, 0);
   const left = Math.max(0, record.amount - returned);
+  const putBack = returns.reduce((sum, r) => sum + (undoStates[r.id]?.undone_by?.amount ?? 0), 0);
   return (
     <div style={{ marginTop: 14, display: "grid", gap: 8 }}>
       <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 8 }}>
@@ -1959,6 +2059,7 @@ function ReturnsSection({
         {returns.length > 0 && (
           <span style={{ fontSize: 12, color: "var(--c-94a3b8)" }}>
             {returned.toFixed(2)} reversed · <strong style={{ color: "var(--c-ffffff)" }}>{left.toFixed(2)} ETB</strong> left
+            {putBack > 0 ? ` · ${putBack.toFixed(2)} put back` : ""}
           </span>
         )}
       </div>
@@ -1992,6 +2093,7 @@ function ReturnsSection({
                 <span style={{ fontSize: 11, color: "var(--c-64748b)" }}>
                   #{r.id} · {formatDate(r.transaction_date, calendar)}
                   {r.payment_method_name ? ` · ${r.payment_method_name}` : ""}
+                  {undoStates[r.id]?.undone_by ? ` · Undone by #${undoStates[r.id].undone_by?.id}` : ""}
                 </span>
               </span>
               <span style={{ fontFamily: "monospace", fontWeight: 700, fontSize: 12.5, color: isInc ? "var(--c-f87171)" : "var(--c-4ade80)", whiteSpace: "nowrap" }}>

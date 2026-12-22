@@ -91,6 +91,7 @@ impl ServiceContext {
     }
 }
 
+pub mod access_schedule;
 pub mod analytics;
 pub mod audit;
 pub mod attendance;

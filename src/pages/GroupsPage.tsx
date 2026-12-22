@@ -10,6 +10,8 @@ import {
 import { useCalendar } from "../CalendarContext";
 import { formatDate } from "../utils/date";
 import GroupStartModal, { type GroupStartMode } from "../components/GroupStartModal";
+import AddToGroupModal from "../components/AddToGroupModal";
+import StartGroupMembersModal from "../components/StartGroupMembersModal";
 import ManageMemberButton from "../components/ManageMemberButton";
 import { memberGroupGet } from "../api/tauri";
 import {
@@ -34,9 +36,17 @@ const STATUS_TONE: Record<string, Tone> = {
 };
 
 /** Groups of members who registered on a group plan together. */
-export default function GroupsPage({ focusGroupId }: { focusGroupId?: number }) {
+export default function GroupsPage({
+  focusGroupId,
+  startMemberId,
+}: {
+  focusGroupId?: number;
+  /** From the Members page: open this pending member's start dialog in the focused group. */
+  startMemberId?: number;
+}) {
   const { can } = useAuth();
-  const canGroups = can("groups.manage");
+  const canCreate = can("groups.create");
+  const canAssign = can("groups.assign");
   const { mode } = useCalendar();
   // Open to every role while a manager has it switched on in Settings.
   const [assignEnabled, setAssignEnabled] = useState(false);
@@ -87,7 +97,7 @@ export default function GroupsPage({ focusGroupId }: { focusGroupId?: number }) 
         }
         right={
           <>
-            {canGroups && assignEnabled && (
+            {canAssign && assignEnabled && (
               <button
                 className="button ghost"
                 onClick={() => setStart({ mode: "assign" })}
@@ -97,7 +107,7 @@ export default function GroupsPage({ focusGroupId }: { focusGroupId?: number }) 
                 Group existing members
               </button>
             )}
-            {canGroups && (
+            {canCreate && (
               <button className="button" onClick={() => setStart({ mode: "create" })} style={{ fontSize: 13, padding: "8px 16px", fontWeight: 600 }}>
                 Register group
               </button>
@@ -149,6 +159,7 @@ export default function GroupsPage({ focusGroupId }: { focusGroupId?: number }) 
               calendar={calendar}
               onRenew={() => setStart({ mode: "renew", group: g })}
               onActivate={() => setStart({ mode: "activate", group: g })}
+              startMemberId={g.id === focusGroupId ? startMemberId : undefined}
               onEdit={() => setEditing(g)}
               onChanged={replace}
               onError={setError}
@@ -201,6 +212,7 @@ function GroupCard({
   calendar,
   onRenew,
   onActivate,
+  startMemberId,
   onEdit,
   onChanged,
   onError,
@@ -210,15 +222,31 @@ function GroupCard({
   calendar: { calendar: "gc" | "et" };
   onRenew: () => void;
   onActivate: () => void;
+  startMemberId?: number;
   onEdit: () => void;
   onChanged: (g: MemberGroupDto) => void;
   onError: (m: string) => void;
 }) {
   const { can } = useAuth();
-  const canGroups = can("groups.manage");
+  const canEdit = can("groups.edit");
+  const canRenew = can("groups.renew");
+  const canActivate = can("groups.activate");
+  const canRemove = can("groups.remove_member");
+  const canAdd = can("groups.add_member");
+  const [adding, setAdding] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const [showPast, setShowPast] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState<number | null>(null);
+  // People in a group can start on different days: whose start dialog is open.
+  const [starting, setStarting] = useState<number[] | null>(null);
+  const opened = useRef(false);
+  useEffect(() => {
+    if (opened.current || startMemberId == null) return;
+    if (group.members.some((m) => m.member_id === startMemberId && m.status === "pending")) {
+      opened.current = true;
+      setStarting([startMemberId]);
+    }
+  }, [startMemberId, group.members]);
 
   useEffect(() => {
     if (focused) ref.current?.scrollIntoView({ block: "center" });
@@ -230,6 +258,13 @@ function GroupCard({
   const readyToRenew =
     !pending && group.members.length > 0 && group.members.every((m) => m.status === "pending" || m.status === "inactive");
   const short = group.group_size != null && group.members.length < group.group_size;
+  // Some have started and some are still waiting to.
+  const waiting = group.members.filter((m) => m.status === "pending").length;
+  const partlyStarted = !pending && waiting > 0;
+  const canStartMembers = canActivate && group.service_id != null;
+  // Room for a correction: below the exact size, or below the 50 ceiling when open-ended.
+  const hasRoom =
+    group.group_size != null && group.members.length < (group.group_open_ended ? 50 : group.group_size);
 
   const openMember = (id: number) =>
     window.dispatchEvent(new CustomEvent("app:navigate", { detail: { route: "member_detail", id } }));
@@ -255,7 +290,7 @@ function GroupCard({
               <Badge tone="accent">
                 <span style={{ textTransform: "none" }}>
                   {group.service_name}
-                  {group.group_size != null ? ` · group of ${group.group_size}` : ""}
+                  {group.group_size != null ? ` · group of ${group.group_size}${group.group_open_ended ? " or more" : ""}` : ""}
                 </span>
               </Badge>
             )}
@@ -266,10 +301,17 @@ function GroupCard({
                 </span>
               </Badge>
             )}
+            {partlyStarted && (
+              <Badge tone="warn">
+                <span style={{ textTransform: "none" }}>
+                  {waiting} waiting to start{group.paid_pending_at ? " · paid" : ""}
+                </span>
+              </Badge>
+            )}
             {short && (
               <Badge tone="warn">
                 <span style={{ textTransform: "none" }}>
-                  {group.members.length} of {group.group_size}
+                  {group.members.length} of {group.group_size}{group.group_open_ended ? "+" : ""}
                 </span>
               </Badge>
             )}
@@ -280,24 +322,38 @@ function GroupCard({
           </div>
         </div>
         <div style={{ display: "flex", gap: 8 }}>
-          {canGroups && (
+          {canAdd && !pending && hasRoom && (
+            <button
+              className="button ghost"
+              onClick={() => setAdding(true)}
+              title="Correction: add someone to this group without charging"
+              style={{ fontSize: 12, padding: "6px 12px" }}
+            >
+              Add person
+            </button>
+          )}
+          {canEdit && (
             <button className="button ghost" onClick={onEdit} style={{ fontSize: 12, padding: "6px 12px" }}>
               Edit
             </button>
           )}
-          {!canGroups ? null : pending ? (
-            <button className="button" onClick={onActivate} style={{ fontSize: 12, padding: "6px 12px", fontWeight: 600 }}>
-              Activate group
-            </button>
+          {pending ? (
+            canActivate && (
+              <button className="button" onClick={onActivate} style={{ fontSize: 12, padding: "6px 12px", fontWeight: 600 }}>
+                Activate group
+              </button>
+            )
           ) : (
+            canRenew && (
             <button
               className={readyToRenew ? "button" : "button ghost"}
               onClick={onRenew}
-              title={readyToRenew ? undefined : "Members can renew together once they are all pending or inactive"}
+              title={readyToRenew ? undefined : "Active and frozen members renew ahead: their group period starts when their current one ends"}
               style={{ fontSize: 12, padding: "6px 12px", fontWeight: 600 }}
             >
               Renew group
             </button>
+            )
           )}
         </div>
       </div>
@@ -332,6 +388,16 @@ function GroupCard({
             </span>
             <span style={{ color: UI.muted, fontSize: 12 }}>Ends {formatDate(m.subscription_end_date, calendar)}</span>
             <span style={{ display: "flex", gap: 6, justifyContent: "flex-end" }}>
+            {m.status === "pending" && canStartMembers && (
+              <button
+                className="button"
+                onClick={() => setStarting([m.member_id])}
+                title="Start this person on their own date. The rest of the group stays as it is."
+                style={{ fontSize: 11.5, padding: "3px 10px", fontWeight: 600 }}
+              >
+                Start
+              </button>
+            )}
             <ManageMemberButton
               memberId={m.member_id}
               onSaved={() => {
@@ -347,7 +413,7 @@ function GroupCard({
                   Keep
                 </button>
               </span>
-            ) : canGroups ? (
+            ) : canRemove ? (
               <button
                 className="button ghost"
                 onClick={() => setConfirmRemove(m.member_id)}
@@ -385,6 +451,30 @@ function GroupCard({
               </div>
             ))}
         </div>
+      )}
+
+      {starting && (
+        <StartGroupMembersModal
+          group={group}
+          initialMemberIds={starting}
+          onClose={() => setStarting(null)}
+          onDone={(g) => {
+            setStarting(null);
+            onChanged(g);
+            window.dispatchEvent(new CustomEvent("members:refresh"));
+          }}
+        />
+      )}
+
+      {adding && (
+        <AddToGroupModal
+          group={group}
+          onClose={() => setAdding(false)}
+          onDone={(g) => {
+            setAdding(false);
+            onChanged(g);
+          }}
+        />
       )}
     </div>
   );

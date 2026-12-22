@@ -23,6 +23,8 @@ pub struct MemberGroupRecord {
     pub group_size: Option<i64>,
     #[sqlx(default)]
     pub group_pricing: Option<String>,
+    #[sqlx(default)]
+    pub group_open_ended: bool,
 }
 
 #[derive(Debug, Clone, Serialize, FromRow)]
@@ -46,7 +48,8 @@ pub struct GroupIndexRecord {
 }
 
 const GROUP_SELECT: &str = "SELECT g.id, g.name, g.service_id, g.notes, g.created_at, g.updated_at, g.paid_pending_at, \
-       s.name AS service_name, s.group_size, s.group_pricing \
+       s.name AS service_name, s.group_size, s.group_pricing, \
+       COALESCE(s.group_open_ended, 0) AS group_open_ended \
   FROM member_group g LEFT JOIN service s ON s.id = g.service_id";
 
 /// Groups whose name, or the name, phone or id of anyone currently in them, matches.
@@ -174,6 +177,113 @@ pub async fn remove_member(pool: &SqlitePool, group_id: i64, member_id: i64) -> 
     Ok(r.rows_affected())
 }
 
+/// Adds one person to a group as a correction, moving them onto the group's plan
+/// from `start` to `end`. Nobody else in the group is touched and nothing is booked.
+///
+/// Everything that could have changed since the screen was opened (room in the
+/// group, another group, a renewal paid ahead, their status) is checked again
+/// inside the transaction.
+pub async fn add_member(
+    pool: &SqlitePool,
+    group_id: i64,
+    member_id: i64,
+    service_id: i64,
+    capacity: i64,
+    start: DateTime<Utc>,
+    end: DateTime<Utc>,
+) -> Result<(), StartError> {
+    let mut tx = pool.begin().await?;
+
+    let row: Option<(String, String)> = sqlx::query_as("SELECT full_name, status FROM member WHERE id = ?")
+        .bind(member_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+    let Some((name, status)) = row else {
+        return Err(StartError::Refused(format!("Member #{} was not found", member_id)));
+    };
+    match status.as_str() {
+        "pending" | "inactive" | "active" => {}
+        "frozen" => {
+            return Err(StartError::Refused(format!(
+                "{} is frozen. Unfreeze them first, so their held days are not lost.",
+                name
+            )))
+        }
+        other => return Err(StartError::Refused(format!("{} is {} and cannot join a group", name, other))),
+    }
+
+    let (now,): (i64,) = sqlx::query_as(
+        "SELECT COUNT(*) FROM member_group_member WHERE group_id = ? AND left_at IS NULL",
+    )
+    .bind(group_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if now >= capacity {
+        return Err(StartError::Refused(format!(
+            "This group is full ({} of {}). Take someone out first.",
+            now, capacity
+        )));
+    }
+
+    let in_group: Option<(i64, String)> = sqlx::query_as(
+        "SELECT g.id, g.name FROM member_group_member gm JOIN member_group g ON g.id = gm.group_id \
+          WHERE gm.member_id = ? AND gm.left_at IS NULL",
+    )
+    .bind(member_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if let Some((gid, gname)) = in_group {
+        return Err(StartError::Refused(if gid == group_id {
+            format!("{} is already in this group", name)
+        } else {
+            format!("{} is already in the group '{}'", name, gname)
+        }));
+    }
+
+    let queued: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM member_queued_plan WHERE member_id = ?)")
+        .bind(member_id)
+        .fetch_one(&mut *tx)
+        .await?;
+    if queued {
+        return Err(StartError::Refused(format!(
+            "{} has a renewal paid ahead. Cancel it first, or it would take them back out of the group when it starts.",
+            name
+        )));
+    }
+
+    sqlx::query("INSERT INTO member_group_member (group_id, member_id) VALUES (?, ?)")
+        .bind(group_id)
+        .bind(member_id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(
+        "UPDATE member SET
+            status = 'active',
+            service_id = ?,
+            subscription_start_date = ?,
+            subscription_end_date = ?,
+            subscription_used_count = 0,
+            subscription_status = 'active',
+            updated_at = CURRENT_TIMESTAMP
+         WHERE id = ?",
+    )
+    .bind(service_id)
+    .bind(start)
+    .bind(end)
+    .bind(member_id)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+
+    crate::repository::plan_history::record_quiet(
+        pool,
+        member_id,
+        crate::repository::plan_history::PeriodChange::Started,
+    )
+    .await;
+    Ok(())
+}
+
 pub async fn tag_transaction(pool: &SqlitePool, transaction_id: i64, group_id: i64) -> Result<(), sqlx::Error> {
     sqlx::query("UPDATE \"transaction\" SET member_group_id = ? WHERE id = ?")
         .bind(group_id)
@@ -197,6 +307,10 @@ pub struct StartPeriod<'a> {
     pub allowed_statuses: &'a [&'a str],
     /// 'active' starts the period now; 'pending' registers it to be activated later.
     pub status: &'a str,
+    /// People who stay in (or join) the group without their subscription being
+    /// touched: active or frozen members whose group renewal waits in the renewal
+    /// queue until their current period ends. Never also in `member_ids`.
+    pub keep_ids: &'a [i64],
 }
 
 #[derive(Debug)]
@@ -253,6 +367,24 @@ pub async fn start_period(pool: &SqlitePool, p: StartPeriod<'_>) -> Result<i64, 
         }
     }
 
+    for &member_id in p.keep_ids {
+        let other: Option<(String, String)> = sqlx::query_as(
+            "SELECT m.full_name, g.name FROM member_group_member gm \
+               JOIN member_group g ON g.id = gm.group_id JOIN member m ON m.id = gm.member_id \
+              WHERE gm.member_id = ? AND gm.left_at IS NULL AND gm.group_id IS NOT ?",
+        )
+        .bind(member_id)
+        .bind(p.group_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if let Some((name, other)) = other {
+            return Err(StartError::Refused(format!(
+                "{} (#{}) is already in the group '{}'",
+                name, member_id, other
+            )));
+        }
+    }
+
     let group_id = match p.group_id {
         Some(id) => {
             let r = sqlx::query(
@@ -288,7 +420,7 @@ pub async fn start_period(pool: &SqlitePool, p: StartPeriod<'_>) -> Result<i64, 
     .bind(group_id)
     .fetch_all(&mut *tx)
     .await?;
-    for m in current.iter().filter(|m| !p.member_ids.contains(m)) {
+    for m in current.iter().filter(|m| !p.member_ids.contains(m) && !p.keep_ids.contains(m)) {
         sqlx::query(
             "UPDATE member_group_member SET left_at = CURRENT_TIMESTAMP \
               WHERE group_id = ? AND member_id = ? AND left_at IS NULL",
@@ -330,6 +462,14 @@ pub async fn start_period(pool: &SqlitePool, p: StartPeriod<'_>) -> Result<i64, 
         .bind(member_id)
         .execute(&mut *tx)
         .await?;
+    }
+
+    for &member_id in p.keep_ids.iter().filter(|m| !current.contains(m)) {
+        sqlx::query("INSERT INTO member_group_member (group_id, member_id) VALUES (?, ?)")
+            .bind(group_id)
+            .bind(member_id)
+            .execute(&mut *tx)
+            .await?;
     }
 
     tx.commit().await?;

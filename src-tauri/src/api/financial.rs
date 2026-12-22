@@ -146,6 +146,45 @@ pub async fn api_transaction_returns(
         .map_err(ApiError::from)
 }
 
+/// Whether a reversal can be undone, and the record that undid it if it was.
+#[tauri::command]
+pub async fn api_transaction_reversal_undo_state(
+    svc: State<'_, ServiceContext>,
+    id: i64,
+) -> Result<crate::service::financial::ReversalUndoDto, ApiError> {
+    finance_scope(&svc)?;
+    crate::service::financial::reversal_undo(&svc.repo, id)
+        .await
+        .map_err(ApiError::from)
+}
+
+/// Undoes a reversal recorded by mistake, by booking the amount again.
+#[tauri::command]
+pub async fn api_transaction_undo_reversal(
+    svc: State<'_, ServiceContext>,
+    id: i64,
+    reason: String,
+) -> Result<TransactionDto, ApiError> {
+    crate::api::error::require_perm(&svc, "finance.reverse")?;
+    require_visible_transaction(&svc, id).await?;
+    let created = crate::service::financial::undo_reversal(&svc.repo, id, &reason)
+        .await
+        .map_err(ApiError::from)?;
+    audit::log(
+        &svc,
+        audit::AREA_FINANCE,
+        "undo_reversal",
+        "transaction",
+        created.id,
+        format!(
+            "Undid reversal #{} of {} as #{}. Reason: {}",
+            id, created.amount, created.id, reason.trim()
+        ),
+    )
+    .await;
+    Ok(created)
+}
+
 #[tauri::command]
 pub async fn api_transaction_list(
     svc: State<'_, ServiceContext>,
@@ -190,6 +229,45 @@ pub async fn api_transaction_update(
         "transaction",
         id,
         format!("Edited transaction #{}{}", id, amount_note),
+    )
+    .await;
+    Ok(updated)
+}
+
+/// Puts right a record's payment method, category, description or vendor, never its
+/// amount or date. What changed and why is kept on the record as a note and logged.
+#[tauri::command]
+pub async fn api_transaction_correct_details(
+    svc: State<'_, ServiceContext>,
+    id: i64,
+    input: crate::service::financial::CorrectDetailsInput,
+) -> Result<TransactionDto, ApiError> {
+    crate::api::error::require_perm(&svc, "finance.edit.details")?;
+    require_visible_transaction(&svc, id).await?;
+    let session = svc
+        .session()
+        .ok_or_else(|| ApiError::Unauthorized("Sign in to correct a record".to_string()))?;
+    let reason = input.reason.trim().to_string();
+    let (updated, changes) = crate::service::financial::correct_details(&svc.repo, id, input)
+        .await
+        .map_err(ApiError::from)?;
+
+    let body = format!("Corrected: {}. Reason: {}", changes, reason);
+    let author = crate::service::transaction_note::Author {
+        user_id: Some(session.user_id),
+        name: &session.username,
+        role: Some(&session.role),
+    };
+    if let Err(e) = crate::service::transaction_note::add(&svc.repo.pool, id, &body, author).await {
+        log::warn!("transaction {}: correction saved but its note was not: {:?}", id, e);
+    }
+    audit::log(
+        &svc,
+        audit::AREA_FINANCE,
+        "correct",
+        "transaction",
+        id,
+        format!("Corrected transaction #{}: {}. Reason: {}", id, changes, reason),
     )
     .await;
     Ok(updated)

@@ -16,6 +16,7 @@ pub struct ServiceDto {
     pub status: String,
     pub group_size: Option<i64>,
     pub group_pricing: Option<String>,
+    pub group_open_ended: bool,
 }
 
 impl From<repo::ServiceRecord> for ServiceDto {
@@ -33,6 +34,7 @@ impl From<repo::ServiceRecord> for ServiceDto {
             status: rec.status,
             group_size: rec.group_size,
             group_pricing: rec.group_pricing,
+            group_open_ended: rec.group_open_ended,
         }
     }
 }
@@ -54,12 +56,15 @@ pub struct CreateServiceInput {
     pub max_usage_count: Option<i64>,
     pub usage_type: String, // limited | unlimited
     pub status: String,     // active | inactive
-    /// Makes this a group plan taken by exactly this many people. Absent = ordinary plan.
+    /// Makes this a group plan taken by this many people. Absent = ordinary plan.
     #[serde(default)]
     pub group_size: Option<i64>,
     /// 'total' | 'per_person'; required with `group_size`.
     #[serde(default)]
     pub group_pricing: Option<String>,
+    /// `group_size` is a minimum ("N or more"); needs 'per_person' pricing.
+    #[serde(default)]
+    pub group_open_ended: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -77,6 +82,8 @@ pub struct UpdateServiceInput {
     pub group_size: Option<i64>,
     #[serde(default)]
     pub group_pricing: Option<String>,
+    #[serde(default)]
+    pub group_open_ended: bool,
 }
 
 #[derive(Debug, thiserror::Error, Serialize)]
@@ -138,16 +145,23 @@ fn validate(input: &CreateServiceInput) -> Result<(), ServiceError> {
                 ))
             }
         }
+        // "N or more" can only be priced per person, or the charge would not follow
+        // the number of people.
+        if input.group_open_ended && input.group_pricing.as_deref() != Some("per_person") {
+            return Err(ServiceError::Validation(
+                "a group plan for a minimum number of people must be priced per person".into(),
+            ));
+        }
     }
     Ok(())
 }
 
-/// The group fields as stored: both set on a group plan, both empty otherwise, so an
+/// The group fields as stored: all set on a group plan, all empty otherwise, so an
 /// ordinary plan never carries a stray pricing mode.
-fn group_fields(size: Option<i64>, pricing: &Option<String>) -> (Option<i64>, Option<&str>) {
+fn group_fields(size: Option<i64>, pricing: &Option<String>, open_ended: bool) -> (Option<i64>, Option<&str>, bool) {
     match size {
-        Some(n) => (Some(n), pricing.as_deref()),
-        None => (None, None),
+        Some(n) => (Some(n), pricing.as_deref(), open_ended),
+        None => (None, None, false),
     }
 }
 
@@ -164,6 +178,7 @@ fn validate_update(input: &UpdateServiceInput) -> Result<(), ServiceError> {
         status: input.status.clone(),
         group_size: input.group_size,
         group_pricing: input.group_pricing.clone(),
+        group_open_ended: input.group_open_ended,
     })
 }
 
@@ -172,7 +187,8 @@ pub async fn create_service(
     input: CreateServiceInput,
 ) -> Result<ServiceDto, ServiceError> {
     validate(&input)?;
-    let (group_size, group_pricing) = group_fields(input.group_size, &input.group_pricing);
+    let (group_size, group_pricing, group_open_ended) =
+        group_fields(input.group_size, &input.group_pricing, input.group_open_ended);
     let rec = repo::insert_service(
         &repo_ctx.pool,
         &input.name,
@@ -186,9 +202,10 @@ pub async fn create_service(
         &input.status,
         group_size,
         group_pricing,
+        group_open_ended,
     )
     .await?;
-    
+
     // Mark for sync
     let _ = crate::service::sync::mark_for_sync(&repo_ctx.pool, "service", rec.id).await;
     
@@ -226,7 +243,8 @@ pub async fn update_service(
     input: UpdateServiceInput,
 ) -> Result<ServiceDto, ServiceError> {
     validate_update(&input)?;
-    let (group_size, group_pricing) = group_fields(input.group_size, &input.group_pricing);
+    let (group_size, group_pricing, group_open_ended) =
+        group_fields(input.group_size, &input.group_pricing, input.group_open_ended);
     let previous = repo::get_service_by_id(&repo_ctx.pool, id).await?;
     let rec = repo::update_service(
         &repo_ctx.pool,
@@ -242,6 +260,7 @@ pub async fn update_service(
         &input.status,
         group_size,
         group_pricing,
+        group_open_ended,
     )
     .await?;
 

@@ -25,18 +25,43 @@ pub async fn set_downgrade_mode(pool: &SqlitePool, mode: &str) -> Result<(), sql
     Ok(())
 }
 
-/// What a payment still holds once the returns against it are taken off.
+/// A payment (bound first) with everything that hangs off it: its reversals, the
+/// records that undid those, their own reversals, and so on.
+const PAYMENT_FAMILY: &str = "WITH RECURSIVE family(id) AS ( \
+         SELECT id FROM \"transaction\" WHERE id = ? AND transaction_type = 'income' \
+         UNION SELECT c.id FROM \"transaction\" c JOIN family f ON c.reference_transaction_id = f.id) ";
+
+/// What a payment still holds once the returns against it are taken off, and any of
+/// those that were undone are put back.
 pub async fn net_of_returns(pool: &SqlitePool, transaction_id: i64) -> Result<Option<f64>, sqlx::Error> {
-    let row: Option<(f64,)> = sqlx::query_as(
-        "SELECT t.amount - COALESCE((SELECT SUM(r.amount) FROM \"transaction\" r \
-                 WHERE r.reference_transaction_id = t.id \
-                   AND r.transaction_type IN ('positive_return', 'negative_return')), 0) \
-           FROM \"transaction\" t WHERE t.id = ? AND t.transaction_type = 'income'",
-    )
+    let (held,): (Option<f64>,) = sqlx::query_as(&format!(
+        "{PAYMENT_FAMILY} SELECT CAST(SUM(CASE WHEN t.transaction_type IN ('positive_return', 'negative_return') \
+                THEN -t.amount ELSE t.amount END) AS REAL) \
+           FROM \"transaction\" t WHERE t.id IN (SELECT id FROM family)",
+    ))
     .bind(transaction_id)
-    .fetch_optional(pool)
+    .fetch_one(pool)
     .await?;
-    Ok(row.map(|(v,)| v))
+    Ok(held)
+}
+
+/// The incomes that hold a payment's money, with what each can still take back: the
+/// payment itself, and any record that undid a reversal of it.
+/// (id, left, payment method, description)
+pub async fn payment_parts(
+    pool: &SqlitePool,
+    transaction_id: i64,
+) -> Result<Vec<(i64, f64, Option<i64>, String)>, sqlx::Error> {
+    sqlx::query_as(&format!(
+        "{PAYMENT_FAMILY} SELECT t.id, CAST(t.amount - COALESCE((SELECT SUM(r.amount) FROM \"transaction\" r \
+                 WHERE r.reference_transaction_id = t.id \
+                   AND r.transaction_type IN ('positive_return', 'negative_return')), 0) AS REAL), \
+                t.payment_method_id, t.description \
+           FROM \"transaction\" t WHERE t.id IN (SELECT id FROM family) AND t.transaction_type = 'income' ORDER BY t.id",
+    ))
+    .bind(transaction_id)
+    .fetch_all(pool)
+    .await
 }
 
 /// What the member's current period is worth, and where that figure came from.
@@ -104,6 +129,7 @@ pub async fn unlinked_plan_payment(
     let row: Option<(i64,)> = sqlx::query_as(
         "SELECT t.id FROM \"transaction\" t \
           WHERE t.member_id = ? AND t.transaction_type = 'income' AND t.service_id IS NOT NULL \
+            AND t.reference_transaction_id IS NULL \
             AND t.additional_service_id IS NULL AND t.usage_service_id IS NULL \
             AND COALESCE(t.payment_status, 'paid') NOT IN ('cancelled', 'refunded') \
             AND julianday(t.transaction_date) BETWEEN julianday(?) - 60 AND julianday(?) \

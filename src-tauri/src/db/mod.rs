@@ -902,6 +902,127 @@ mod tests {
         });
     }
 
+    /// A group renews together even when its people are at different points: the
+    /// expired start on the chosen date, the active renew ahead and stay in the group
+    /// when that period starts. A supervisor's correction adds someone to a group with
+    /// room without booking anything.
+    #[test]
+    fn group_renews_with_uneven_dates_and_corrections_add_people() {
+        use crate::service::member_group::{
+            self as groups, AddMemberInput, CreateGroupInput, GroupPaymentInput, NewGroupPerson, RenewGroupInput,
+        };
+        use crate::service::service::{create_service, CreateServiceInput};
+
+        fn no_payment() -> GroupPaymentInput {
+            GroupPaymentInput { payment_method_id: None, discount_code: None }
+        }
+        fn person(name: &str, phone: &str) -> NewGroupPerson {
+            NewGroupPerson { full_name: name.into(), phone_number: phone.into(), email: None }
+        }
+
+        block_on(async {
+            let pool = memory_pool().await;
+            MIGRATOR.run(&pool).await.expect("migrations should apply");
+            let ctx = crate::repository::RepositoryContext { pool: pool.clone() };
+            let count = |sql: &'static str| {
+                let pool = pool.clone();
+                async move { sqlx::query_as::<_, (i64,)>(sql).fetch_one(&pool).await.unwrap().0 }
+            };
+
+            let pair = create_service(&ctx, CreateServiceInput {
+                name: "Pair each".into(), period: 30, price: 500.0, category: "others".into(), color: None,
+                description: None, max_usage_count: None, usage_type: "unlimited".into(), status: "active".into(),
+                group_size: Some(2), group_pricing: Some("per_person".into()), group_open_ended: false,
+            }).await.unwrap();
+            let start_group = |name: &'static str, a: (&'static str, &'static str), b: (&'static str, &'static str)| {
+                let ctx = &ctx;
+                async move {
+                    groups::create_group(ctx, CreateGroupInput {
+                        name: name.into(), notes: None, service_id: pair.id, member_ids: vec![],
+                        new_members: vec![person(a.0, a.1), person(b.0, b.1)],
+                        subscription_start_date: chrono::Utc::now(), registration_fee_amount: None,
+                        activate_now: true, record_payment: None, payment: no_payment(),
+                    }).await.expect("group").group
+                }
+            };
+            let g = start_group("Uneven", ("Abebe", "0911000001"), ("Sara", "0911000002")).await;
+            let abebe = g.members.iter().find(|m| m.full_name == "Abebe").unwrap().member_id;
+            let sara = g.members.iter().find(|m| m.full_name == "Sara").unwrap().member_id;
+
+            // Abebe has expired; Sara still has ten days left.
+            let sara_end = chrono::Utc::now() + chrono::Duration::days(10);
+            sqlx::query("UPDATE member SET status = 'inactive' WHERE id = ?").bind(abebe).execute(&pool).await.unwrap();
+            sqlx::query("UPDATE member SET subscription_end_date = ? WHERE id = ?")
+                .bind(sara_end).bind(sara).execute(&pool).await.unwrap();
+
+            let chosen = chrono::Utc::now();
+            let renew = || RenewGroupInput {
+                service_id: pair.id, member_ids: vec![abebe, sara],
+                subscription_start_date: chosen, payment: no_payment(),
+            };
+            let g2 = groups::renew_group(&ctx, g.id, renew(), Some("desk")).await.expect("mixed renewal").group;
+            assert_eq!(g2.members.len(), 2, "nobody leaves the group");
+            let a = g2.members.iter().find(|m| m.member_id == abebe).unwrap();
+            let s = g2.members.iter().find(|m| m.member_id == sara).unwrap();
+            assert_eq!(a.status, "active");
+            assert_eq!(a.subscription_start_date.timestamp(), chosen.timestamp(), "expired start on the chosen date");
+            assert_eq!(s.subscription_end_date.timestamp(), sara_end.timestamp(), "the active period is untouched");
+
+            // Sara's share waits in the renewal queue, paying for the period after hers.
+            let q = crate::repository::subscription_change::queued_plan(&pool, sara).await.unwrap().expect("queued");
+            assert_eq!(q.service_id, pair.id);
+            assert_eq!(q.queued_by.as_deref(), Some("desk"));
+            let (tx_member, period_start): (Option<i64>, chrono::DateTime<chrono::Utc>) = sqlx::query_as(
+                "SELECT member_id, subscription_period_start FROM \"transaction\" WHERE id = ?",
+            ).bind(q.transaction_id.expect("share linked")).fetch_one(&pool).await.unwrap();
+            assert_eq!(tx_member, Some(sara));
+            assert_eq!(period_start.timestamp(), sara_end.timestamp());
+
+            // A second renewal while hers is still queued is refused, and changes nothing.
+            sqlx::query("UPDATE member SET status = 'inactive' WHERE id = ?").bind(abebe).execute(&pool).await.unwrap();
+            let txs = count("SELECT COUNT(*) FROM \"transaction\"").await;
+            let err = groups::renew_group(&ctx, g.id, renew(), None).await.err().expect("already queued");
+            assert!(err.to_string().contains("renewal paid ahead"));
+            assert_eq!(count("SELECT COUNT(*) FROM \"transaction\"").await, txs);
+            sqlx::query("UPDATE member SET status = 'active' WHERE id = ?").bind(abebe).execute(&pool).await.unwrap();
+
+            // When Sara's period ends the group plan takes over and she stays in the group.
+            sqlx::query("UPDATE member SET subscription_end_date = ? WHERE id = ?")
+                .bind(chrono::Utc::now() - chrono::Duration::hours(1)).bind(sara).execute(&pool).await.unwrap();
+            assert!(crate::service::renewal::start_due_renewal(&ctx, sara).await.unwrap());
+            let g3 = groups::get_group(&ctx, g.id).await.unwrap();
+            assert_eq!(g3.members.len(), 2, "a queued group renewal keeps them in the group");
+            assert!(g3.past_members.is_empty());
+
+            // Correction: a full group takes nobody.
+            let other = start_group("Other", ("Kebede", "0911000003"), ("Hana", "0911000004")).await;
+            let kebede = other.members[0].member_id;
+            let add = || AddMemberInput { member_id: kebede, subscription_start_date: chosen };
+            assert!(groups::add_member(&ctx, g.id, add()).await.err().unwrap().to_string().contains("full"));
+
+            // With room, someone in another group is refused until they leave it.
+            groups::remove_member(&ctx, g.id, abebe).await.unwrap();
+            assert!(groups::add_member(&ctx, g.id, add()).await.err().unwrap().to_string().contains("already in the group"));
+            crate::repository::member_group::leave_current_group(&pool, kebede).await.unwrap();
+
+            let txs = count("SELECT COUNT(*) FROM \"transaction\"").await;
+            let g4 = groups::add_member(&ctx, g.id, add()).await.expect("correction");
+            let k = g4.members.iter().find(|m| m.member_id == kebede).expect("added");
+            assert_eq!(k.subscription_start_date.timestamp(), chosen.timestamp());
+            assert_eq!((k.subscription_end_date - k.subscription_start_date).num_days(), 30);
+            assert_eq!(count("SELECT COUNT(*) FROM \"transaction\"").await, txs, "a correction books nothing");
+
+            // A frozen member is refused, so their held days are not lost.
+            let hana = other.members[1].member_id;
+            crate::repository::member_group::leave_current_group(&pool, hana).await.unwrap();
+            groups::remove_member(&ctx, g.id, kebede).await.unwrap();
+            sqlx::query("UPDATE member SET status = 'frozen' WHERE id = ?").bind(hana).execute(&pool).await.unwrap();
+            let err = groups::add_member(&ctx, g.id, AddMemberInput { member_id: hana, subscription_start_date: chosen })
+                .await.err().expect("frozen refused");
+            assert!(err.to_string().contains("frozen"));
+        });
+    }
+
     /// Group plans end to end: a group starts together on one payment booked the way
     /// the plan says, individual paths refuse group plans, and someone who renews on
     /// their own leaves the group.
@@ -927,6 +1048,7 @@ mod tests {
                 status: "active".into(),
                 group_size: size,
                 group_pricing: pricing.map(str::to_string),
+                group_open_ended: false,
             }
         }
         fn person(name: &str, phone: &str) -> NewGroupPerson {
@@ -1037,7 +1159,7 @@ mod tests {
             assert!(reactivate_member(&ctx, abebe.member_id, solo_renewal(couple.id)).await.is_err());
             sqlx::query("UPDATE member SET status = 'active'").execute(&pool).await.unwrap();
 
-            // Renewing needs everyone pending or inactive.
+            // Everyone expired here; renewing ahead for active members is tested on its own.
             let ids: Vec<i64> = g.members.iter().map(|m| m.member_id).collect();
             let renew = |svc: i64| RenewGroupInput {
                 service_id: svc,
@@ -1045,11 +1167,10 @@ mod tests {
                 subscription_start_date: chrono::Utc::now(),
                 payment: no_payment(),
             };
-            assert!(groups::renew_group(&ctx, g.id, renew(pair.id)).await.is_err(), "active members cannot renew yet");
             sqlx::query("UPDATE member SET status = 'inactive'").execute(&pool).await.unwrap();
 
             // 'per_person': one payment per member.
-            let g2 = groups::renew_group(&ctx, g.id, renew(pair.id)).await.expect("renewal").group;
+            let g2 = groups::renew_group(&ctx, g.id, renew(pair.id), None).await.expect("renewal").group;
             assert_eq!(g2.service_id, Some(pair.id));
             let rows: Vec<(Option<i64>, f64)> = sqlx::query_as(
                 "SELECT member_id, amount FROM \"transaction\" WHERE member_group_id = ? AND service_id = ? ORDER BY id",
@@ -1177,6 +1298,341 @@ mod tests {
         });
     }
 
+    /// People in one group can start on different days: whoever has not started yet
+    /// stays in the group, and the group's price is taken exactly once.
+    #[test]
+    fn group_members_can_start_on_different_days() {
+        use crate::service::member_group::{
+            self as groups, CreateGroupInput, GroupPaymentInput, NewGroupPerson, StartMembersInput,
+        };
+        use crate::service::service::{create_service, CreateServiceInput};
+
+        fn plan(name: &str, price: f64, pricing: &str) -> CreateServiceInput {
+            CreateServiceInput {
+                name: name.into(),
+                period: 30,
+                price,
+                category: "others".into(),
+                color: None,
+                description: None,
+                max_usage_count: None,
+                usage_type: "unlimited".into(),
+                status: "active".into(),
+                group_size: Some(2),
+                group_pricing: Some(pricing.into()),
+                group_open_ended: false,
+            }
+        }
+        fn no_payment() -> GroupPaymentInput {
+            GroupPaymentInput { payment_method_id: None, discount_code: None }
+        }
+        fn starting(ids: Vec<i64>, days_from_now: i64) -> StartMembersInput {
+            StartMembersInput {
+                member_ids: ids,
+                subscription_start_date: chrono::Utc::now() + chrono::Duration::days(days_from_now),
+                record_payment: None,
+                payment: no_payment(),
+            }
+        }
+
+        block_on(async {
+            let pool = memory_pool().await;
+            MIGRATOR.run(&pool).await.expect("migrations should apply");
+            let ctx = crate::repository::RepositoryContext { pool: pool.clone() };
+
+            let couple = create_service(&ctx, plan("Couple", 1000.0, "total")).await.unwrap();
+            let pair = create_service(&ctx, plan("Pair each", 500.0, "per_person")).await.unwrap();
+
+            let register = |name: &'static str, service_id: i64, paid: bool, phones: [&'static str; 2]| {
+                let ctx = ctx.clone();
+                async move {
+                    groups::create_group(&ctx, CreateGroupInput {
+                        name: name.into(),
+                        notes: None,
+                        service_id,
+                        member_ids: vec![],
+                        new_members: phones
+                            .iter()
+                            .map(|p| NewGroupPerson { full_name: format!("{} {}", name, p), phone_number: (*p).into(), email: None })
+                            .collect(),
+                        subscription_start_date: chrono::Utc::now(),
+                        registration_fee_amount: None,
+                        activate_now: false,
+                        record_payment: Some(paid),
+                        payment: no_payment(),
+                    })
+                    .await
+                    .expect("pending group")
+                    .group
+                }
+            };
+            // (payments, total) booked against a group
+            let booked = |gid: i64| {
+                let pool = pool.clone();
+                async move {
+                    sqlx::query_as::<_, (i64, f64)>(
+                        "SELECT COUNT(1), COALESCE(SUM(amount), 0.0) FROM \"transaction\" WHERE member_group_id = ?",
+                    )
+                    .bind(gid)
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap()
+                }
+            };
+            let status_of = |g: &groups::MemberGroupDto, id: i64| {
+                g.members.iter().find(|m| m.member_id == id).map(|m| m.status.clone()).unwrap_or_default()
+            };
+
+            // Fixed price, not yet paid: the first to start pays the whole price, the
+            // other starts a day later at no charge, and nobody leaves the group.
+            let g = register("Couple", couple.id, false, ["0911000101", "0911000102"]).await;
+            let (a, b) = (g.members[0].member_id, g.members[1].member_id);
+            let g1 = groups::start_members(&ctx, g.id, starting(vec![a], 0)).await.expect("first start").group;
+            assert_eq!(g1.members.len(), 2, "whoever has not started stays in the group");
+            assert_eq!(status_of(&g1, a), "active");
+            assert_eq!(status_of(&g1, b), "pending");
+            assert!(g1.paid_pending_at.is_some(), "the price now paid covers the one still waiting");
+            assert_eq!(booked(g.id).await, (1, 1000.0));
+            let g2 = groups::start_members(&ctx, g.id, starting(vec![b], 1)).await.expect("second start").group;
+            assert!(g2.members.iter().all(|m| m.status == "active"));
+            assert!(g2.paid_pending_at.is_none(), "cleared once everyone has started");
+            assert_eq!(booked(g.id).await, (1, 1000.0), "the group's price is taken once");
+            let start_a = g2.members.iter().find(|m| m.member_id == a).unwrap().subscription_start_date;
+            let start_b = g2.members.iter().find(|m| m.member_id == b).unwrap().subscription_start_date;
+            assert_eq!((start_b - start_a).num_days(), 1, "each keeps their own start date");
+
+            // Only this group's pending members can be started.
+            assert!(groups::start_members(&ctx, g.id, starting(vec![a], 0)).await.is_err(), "already active");
+            let other = register("Other", couple.id, false, ["0911000103", "0911000104"]).await;
+            assert!(
+                groups::start_members(&ctx, g.id, starting(vec![other.members[0].member_id], 0)).await.is_err(),
+                "not in this group"
+            );
+
+            // Per person, not yet paid: each pays their own share when they start.
+            let p = register("Pair", pair.id, false, ["0911000105", "0911000106"]).await;
+            let (c, d) = (p.members[0].member_id, p.members[1].member_id);
+            let p1 = groups::start_members(&ctx, p.id, starting(vec![c], 0)).await.expect("first share").group;
+            assert!(p1.paid_pending_at.is_none(), "the one still waiting has not paid");
+            assert_eq!(booked(p.id).await, (1, 500.0));
+            groups::start_members(&ctx, p.id, starting(vec![d], 2)).await.expect("second share");
+            assert_eq!(booked(p.id).await, (2, 1000.0));
+
+            // Paid at registration: nobody is charged when they start.
+            let paid = register("Paid pair", pair.id, true, ["0911000107", "0911000108"]).await;
+            let before = booked(paid.id).await;
+            assert_eq!(before, (2, 1000.0));
+            let (e, f) = (paid.members[0].member_id, paid.members[1].member_id);
+            let q1 = groups::start_members(&ctx, paid.id, starting(vec![e], 0)).await.expect("paid first").group;
+            assert!(q1.paid_pending_at.is_some());
+            let q2 = groups::start_members(&ctx, paid.id, starting(vec![f], 3)).await.expect("paid second").group;
+            assert!(q2.paid_pending_at.is_none());
+            assert_eq!(booked(paid.id).await, before, "a group that paid while pending is not charged again");
+        });
+    }
+
+    /// A record's payment method, category and description can be put right; its
+    /// amount and date never move, and a correction needs a reason.
+    #[test]
+    fn a_records_details_are_corrected_but_never_its_money() {
+        use crate::service::financial::{
+            correct_details, create_expense_category, create_income_category, create_payment_method,
+            create_transaction, CorrectDetailsInput, CreateExpenseCategoryInput, CreateIncomeCategoryInput,
+            CreatePaymentMethodInput, CreateTransactionInput,
+        };
+
+        block_on(async {
+            let pool = memory_pool().await;
+            MIGRATOR.run(&pool).await.expect("migrations should apply");
+            let ctx = crate::repository::RepositoryContext { pool: pool.clone() };
+
+            let method = |name: &str| CreatePaymentMethodInput { name: name.into(), description: None };
+            let cash = create_payment_method(&ctx, method("Test cash")).await.unwrap();
+            let mobile = create_payment_method(&ctx, method("Test mobile")).await.unwrap();
+            let fees = create_income_category(&ctx, CreateIncomeCategoryInput { name: "Test fees".into(), description: None })
+                .await
+                .unwrap();
+            let rent = create_expense_category(&ctx, CreateExpenseCategoryInput { name: "Test rent".into(), description: None })
+                .await
+                .unwrap();
+            let when = chrono::Utc::now() - chrono::Duration::days(3);
+            let tx = create_transaction(&ctx, CreateTransactionInput {
+                transaction_type: "income".into(),
+                amount: 750.0,
+                transaction_date: when,
+                description: "Monthly plan".into(),
+                member_id: None,
+                service_id: None,
+                payment_method_id: Some(cash.id),
+                income_category_id: None,
+                payment_status: None,
+                subscription_period_start: None,
+                subscription_period_end: None,
+                expense_category_id: None,
+                vendor: None,
+                receipt_url: None,
+                notes: None,
+                reference_transaction_id: None,
+                original_amount: None,
+                discount_amount: None,
+                discount_id: None,
+                discount_code: None,
+                additional_service_id: None,
+                usage_service_id: None,
+            })
+            .await
+            .unwrap();
+            let input = |reason: &str| CorrectDetailsInput {
+                payment_method_id: Some(mobile.id),
+                income_category_id: Some(fees.id),
+                expense_category_id: None,
+                description: Some("Monthly plan (Telebirr)".into()),
+                vendor: None,
+                reason: reason.into(),
+            };
+
+            assert!(correct_details(&ctx, tx.id, input("  ")).await.is_err(), "a reason is required");
+
+            let (after, changes) = correct_details(&ctx, tx.id, input("Paid by mobile, entered as cash")).await.unwrap();
+            assert_eq!(after.payment_method_id, Some(mobile.id));
+            assert_eq!(after.income_category_id, Some(fees.id));
+            assert_eq!(after.description, "Monthly plan (Telebirr)");
+            assert_eq!(after.amount, 750.0, "the amount never changes here");
+            assert_eq!(after.transaction_date, tx.transaction_date, "nor the date");
+            assert!(changes.contains("payment method Test cash → Test mobile"), "{}", changes);
+
+            assert!(
+                correct_details(&ctx, tx.id, input("again")).await.is_err(),
+                "a correction that changes nothing is refused"
+            );
+            let wrong_side = CorrectDetailsInput {
+                payment_method_id: None,
+                income_category_id: None,
+                expense_category_id: Some(rent.id),
+                description: None,
+                vendor: None,
+                reason: "test".into(),
+            };
+            assert!(
+                correct_details(&ctx, tx.id, wrong_side).await.is_err(),
+                "an expense category can't go on income"
+            );
+        });
+    }
+
+    /// Reverses a record the way the Finance page does.
+    async fn reverse_by_hand(ctx: &crate::repository::RepositoryContext, id: i64, amount: f64) -> i64 {
+        let of = crate::service::financial::get_transaction(ctx, id).await.unwrap();
+        let kind = if of.transaction_type == "income" { "negative_return" } else { "positive_return" };
+        let input = serde_json::json!({
+            "transaction_type": kind, "amount": amount, "transaction_date": chrono::Utc::now(),
+            "description": format!("{} of #{}: Recorded by mistake", if amount == of.amount { "Reversal" } else { "Partial reversal" }, id),
+            "member_id": of.member_id, "payment_method_id": of.payment_method_id, "reference_transaction_id": id,
+        });
+        crate::service::financial::create_transaction(ctx, serde_json::from_value(input).unwrap()).await.unwrap().id
+    }
+
+    /// Undoing a reversal keeps all three records, nets out exactly, happens once, and
+    /// does not count the income twice on the dashboard.
+    #[test]
+    fn a_mistaken_reversal_can_be_undone_once() {
+        use crate::service::financial::{create_transaction, get_transaction, reversal_undo, undo_reversal};
+        block_on(async {
+            let pool = memory_pool().await;
+            run_migrations(&pool).await.expect("migrations");
+            let ctx = crate::repository::RepositoryContext { pool: pool.clone() };
+            let (renewal,): (i64,) = sqlx::query_as("SELECT id FROM income_category WHERE name = 'Renewal'").fetch_one(&pool).await.unwrap();
+            let record = |kind: &str, amount: f64| serde_json::from_value(serde_json::json!({
+                "transaction_type": kind, "amount": amount, "transaction_date": chrono::Utc::now(), "description": "Monthly plan",
+                "payment_method_id": 1, "income_category_id": if kind == "income" { Some(renewal) } else { None },
+            })).unwrap();
+            let net = || async {
+                let (v,): (f64,) = sqlx::query_as(
+                    "SELECT CAST(SUM(CASE WHEN transaction_type IN ('income', 'positive_return') THEN amount ELSE -amount END) AS REAL) FROM \"transaction\"",
+                ).fetch_one(&pool).await.unwrap();
+                v
+            };
+
+            let income = create_transaction(&ctx, record("income", 3000.0)).await.unwrap();
+            let reversal = reverse_by_hand(&ctx, income.id, 3000.0).await;
+            assert_eq!(net().await, 0.0);
+            assert!(reversal_undo(&ctx, reversal).await.unwrap().can_undo);
+            assert!(undo_reversal(&ctx, reversal, "  ").await.is_err(), "a reason is required");
+            assert!(undo_reversal(&ctx, income.id, "x").await.is_err(), "an income is not a reversal");
+
+            let undo = undo_reversal(&ctx, reversal, "Reversed by mistake").await.unwrap();
+            let rev = get_transaction(&ctx, reversal).await.unwrap();
+            assert_eq!((undo.transaction_type.as_str(), undo.amount), ("income", 3000.0));
+            assert_eq!(undo.transaction_date, rev.transaction_date, "it cancels the reversal on the reversal's own day");
+            assert_eq!(undo.income_category_id, Some(renewal));
+            assert_eq!(undo.reference_transaction_id, Some(reversal));
+            assert_eq!(net().await, 3000.0);
+            let (kept,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM \"transaction\"").fetch_one(&pool).await.unwrap();
+            assert_eq!(kept, 3, "nothing is erased");
+
+            assert!(undo_reversal(&ctx, reversal, "again").await.is_err(), "it can't be put back twice");
+            assert_eq!(reversal_undo(&ctx, reversal).await.unwrap().undone_by.map(|t| t.id), Some(undo.id));
+
+            let today = chrono::Local::now().date_naive();
+            let d = crate::service::dashboard::dashboard(&ctx, today, today).await.unwrap();
+            assert_eq!(d["current"]["revenue"], 3000.0, "the income counts once");
+            assert_eq!(d["current"]["renewals"], 1);
+
+            // The re-booked income can itself be reversed, and that undone, like any other.
+            let again = reverse_by_hand(&ctx, undo.id, 1000.0).await;
+            assert_eq!(net().await, 2000.0);
+            undo_reversal(&ctx, again, "Reversed by mistake").await.unwrap();
+            assert_eq!(net().await, 3000.0);
+            assert_eq!(crate::repository::plan_change::net_of_returns(&pool, income.id).await.unwrap(), Some(3000.0));
+
+            // An expense works the same way.
+            let expense = create_transaction(&ctx, record("expense", 500.0)).await.unwrap();
+            let back = reverse_by_hand(&ctx, expense.id, 200.0).await;
+            let undone = undo_reversal(&ctx, back, "Reversed by mistake").await.unwrap();
+            assert_eq!((undone.transaction_type.as_str(), undone.amount), ("expense", 200.0));
+            assert_eq!(net().await, 2500.0);
+
+            // One that belongs to a stock report is left to Inventory.
+            let sale = create_transaction(&ctx, record("income", 100.0)).await.unwrap();
+            let returned = reverse_by_hand(&ctx, sale.id, 100.0).await;
+            sqlx::query("UPDATE \"transaction\" SET stock_count_id = 1 WHERE id = ?").bind(sale.id).execute(&pool).await.unwrap();
+            assert!(undo_reversal(&ctx, returned, "x").await.is_err());
+        });
+    }
+
+    /// A member whose payment was reversed by mistake keeps the credit for it once that is
+    /// undone, a cancelled renewal still gives all of it back, and an automatic refund
+    /// can't be undone on its own.
+    #[test]
+    fn an_undone_reversal_keeps_what_the_member_paid() {
+        use crate::service::financial::undo_reversal;
+        block_on(async {
+            let pool = memory_pool().await;
+            run_migrations(&pool).await.expect("migrations");
+            let ctx = crate::repository::RepositoryContext { pool: pool.clone() };
+            let monthly = monthly_plan(&ctx).await;
+            let premium = plan(&ctx, "Premium", 2000.0).await;
+            let id = ten_days_in(&pool, &ctx, monthly).await;
+            let (paid,): (i64,) = sqlx::query_as("SELECT id FROM \"transaction\" WHERE member_id = ? AND amount = 900")
+                .bind(id).fetch_one(&pool).await.unwrap();
+            let reversal = reverse_by_hand(&ctx, paid, 900.0).await;
+            undo_reversal(&ctx, reversal, "Reversed by mistake").await.unwrap();
+            let q = crate::service::plan_change::quote(&ctx, id, premium, None).await.unwrap();
+            assert_eq!(q.paid_basis, 900.0, "the credit is what was paid, as before the mistake");
+
+            let queued = crate::service::renewal::renew_ahead(&ctx, id, renew_input(monthly), None).await.unwrap();
+            let payment = queued.plan.transaction_id.unwrap();
+            let reversal = reverse_by_hand(&ctx, payment, 400.0).await;
+            undo_reversal(&ctx, reversal, "Reversed by mistake").await.unwrap();
+            crate::service::renewal::cancel_renewal(&ctx, id, "Moving away", None).await.unwrap();
+            assert_eq!(crate::repository::plan_change::net_of_returns(&pool, payment).await.unwrap(), Some(0.0), "all of it goes back");
+
+            let refunds: Vec<(i64,)> = sqlx::query_as("SELECT id FROM \"transaction\" WHERE description LIKE 'Refund:%'").fetch_all(&pool).await.unwrap();
+            assert_eq!(refunds.len(), 2, "one for each record holding the money");
+            assert!(undo_reversal(&ctx, refunds[0].0, "x").await.is_err(), "the renewal is gone, so its refund stays");
+        });
+    }
+
     /// Every table and every column survives export and import.
     ///
     /// The export reads the table list from the database itself, so this fails if a
@@ -1196,7 +1652,7 @@ mod tests {
             let plan = crate::service::service::create_service(&ctx, crate::service::service::CreateServiceInput {
                 name: "Couple".into(), period: 30, price: 1000.0, category: "others".into(), color: None,
                 description: None, max_usage_count: None, usage_type: "unlimited".into(), status: "active".into(),
-                group_size: Some(2), group_pricing: Some("total".into()),
+                group_size: Some(2), group_pricing: Some("total".into()), group_open_ended: false,
             }).await.unwrap();
             let g = crate::service::member_group::create_group(&ctx, crate::service::member_group::CreateGroupInput {
                 name: "Pair".into(), notes: None, service_id: plan.id, member_ids: vec![],
@@ -1479,7 +1935,7 @@ mod tests {
         crate::service::service::create_service(ctx, crate::service::service::CreateServiceInput {
             name: "Monthly".into(), period: 30, price: 1000.0, category: "gym".into(), color: None,
             description: None, max_usage_count: None, usage_type: "unlimited".into(), status: "active".into(),
-            group_size: None, group_pricing: None,
+            group_size: None, group_pricing: None, group_open_ended: false,
         }).await.unwrap().id
     }
 
@@ -1570,7 +2026,7 @@ mod tests {
             let plan = crate::service::service::create_service(&ctx, crate::service::service::CreateServiceInput {
                 name: "Couple".into(), period: 30, price: 1000.0, category: "others".into(), color: None,
                 description: None, max_usage_count: None, usage_type: "unlimited".into(), status: "active".into(),
-                group_size: Some(2), group_pricing: Some("per_person".into()),
+                group_size: Some(2), group_pricing: Some("per_person".into()), group_open_ended: false,
             }).await.unwrap();
             let no_payment = || mg::GroupPaymentInput { payment_method_id: None, discount_code: None };
             let people = || vec![
@@ -1612,7 +2068,7 @@ mod tests {
             mg::renew_group(&ctx, g.id, mg::RenewGroupInput {
                 service_id: plan.id, member_ids: ids.clone(),
                 subscription_start_date: chrono::Utc::now() + chrono::Duration::days(40), payment: no_payment(),
-            }).await.err().expect("a renewal whose payment fails must fail");
+            }, None).await.err().expect("a renewal whose payment fails must fail");
 
             let after: Vec<(i64, String, String)> = sqlx::query_as(
                 "SELECT id, status, CAST(subscription_start_date AS TEXT) FROM member ORDER BY id",
@@ -1869,7 +2325,7 @@ mod tests {
         crate::service::service::create_service(ctx, crate::service::service::CreateServiceInput {
             name: name.into(), period: 30, price, category: "gym".into(), color: None,
             description: None, max_usage_count: None, usage_type: "unlimited".into(), status: "active".into(),
-            group_size: None, group_pricing: None,
+            group_size: None, group_pricing: None, group_open_ended: false,
         }).await.unwrap().id
     }
 
@@ -2190,6 +2646,141 @@ mod tests {
             sqlx::query("UPDATE service SET price = 0 WHERE id = ?").bind(monthly).execute(&pool).await.unwrap();
             let q = crate::service::plan_change::quote(&ctx, m.id, premium, None).await.unwrap();
             assert_eq!(q.paid_basis, 0.0);
+        });
+    }
+
+    /// Off-peak plans end to end: a schedule becomes one of the terminal's Time Rules,
+    /// members on a plan using it are authorised against that rule instead of the
+    /// always-open one, and changing or removing it reaches the terminal.
+    #[test]
+    fn off_peak_hours_reach_the_terminal() {
+        use crate::service::access_schedule::{self as sched, AccessScheduleInput, Windows};
+        block_on(async {
+            let pool = memory_pool().await;
+            MIGRATOR.run(&pool).await.expect("migrations should apply");
+            let ctx = crate::repository::RepositoryContext { pool: pool.clone() };
+            for sql in [
+                // Migrations may seed a default terminal; this test wants its own.
+                "DELETE FROM device_terminal",
+                "INSERT INTO device_terminal (name, kind, enabled, is_primary) VALUES ('Door', 'senseface7a', 1, 1)",
+                "INSERT INTO service (id, name, period, price, category, usage_type, status) \
+                 VALUES (1, 'Off-peak monthly', 30, 600, 'gym', 'unlimited', 'active')",
+                "INSERT INTO member (id, full_name, phone_number, subscription_start_date, subscription_end_date, \
+                 subscription_status, status, service_id) \
+                 VALUES (7, 'Abebe Kebede', '0911000001', datetime('now', '-5 days'), datetime('now', '+25 days'), \
+                 'active', 'active', 1)",
+            ] {
+                sqlx::query(sql).execute(&pool).await.unwrap_or_else(|e| panic!("{}: {}", sql, e));
+            }
+            let weekdays = |start: u16, end: u16| -> Windows {
+                (0..7).map(|d| if (1..=5).contains(&d) { vec![[start, end]] } else { vec![] }).collect()
+            };
+            let queued = |kind: &'static str| {
+                let pool = pool.clone();
+                async move {
+                    sqlx::query_scalar::<_, String>(
+                        "SELECT payload FROM device_command WHERE kind = ? AND state = 'queued' ORDER BY id",
+                    )
+                    .bind(kind)
+                    .fetch_all(&pool)
+                    .await
+                    .unwrap()
+                }
+            };
+
+            // A new schedule takes rule 2 and is written to the terminal.
+            let off = sched::create(&ctx, AccessScheduleInput { name: "Off-peak".into(), windows: weekdays(360, 960) })
+                .await
+                .expect("create");
+            assert_eq!(off.time_rule_id, 2);
+            assert_eq!(off.summary, "Mon-Fri 06:00-16:00");
+            let tz = queued("timezone_upsert").await;
+            assert_eq!(tz.len(), 1);
+            assert!(tz[0].contains("TimezoneId=2\t") && tz[0].contains(&format!("MonTime1={}", (600 << 16) | 1600)));
+
+            // Before the plan uses it, the member gets the always-open rule.
+            crate::service::device_sync::queue_subject_sync(&ctx, "member", 7).await.expect("sync");
+            let auth = queued("user_authorize").await;
+            assert!(auth.last().unwrap().contains("AuthorizeTimezoneId=1"), "{:?}", auth);
+
+            // Putting the plan on the hours re-sends the member, now on rule 2.
+            assert_eq!(sched::set_for_service(&ctx, 1, Some(off.id)).await.expect("assign"), 1);
+            assert!(queued("user_authorize").await.last().unwrap().contains("AuthorizeTimezoneId=2"));
+            // The old always-open grant is deleted first: an update only adds a grant,
+            // and the terminal admits on any grant, so rule 1 would otherwise survive.
+            let order: Vec<(String, String)> = sqlx::query_as(
+                "SELECT kind, payload FROM device_command WHERE state = 'queued' \
+                 AND kind IN ('user_unauthorize','user_authorize') ORDER BY id",
+            )
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+            // Every grant is preceded by the delete, including the latest one.
+            assert!(order.len() >= 2 && order.len() % 2 == 0, "{:?}", order);
+            for pair in order.chunks(2) {
+                assert_eq!(pair[0], ("user_unauthorize".to_string(), "DATA DELETE userauthorize Pin=7".to_string()));
+                assert_eq!(pair[1].0, "user_authorize");
+            }
+            assert!(order.last().unwrap().1.contains("AuthorizeTimezoneId=2"));
+            // Re-sending the plan's people (for anyone sent before that fix) does the same.
+            assert_eq!(sched::resend_members(&ctx, off.id).await.expect("resend"), 1);
+            assert!(queued("user_unauthorize").await.len() >= 1);
+            assert!(queued("user_authorize").await.last().unwrap().contains("AuthorizeTimezoneId=2"));
+            assert_eq!(sched::time_rule_for_member(&pool, 7).await, Some(2));
+            assert_eq!(
+                sched::describe_for_member(&pool, 7).await.as_deref(),
+                Some("Off-peak: Mon-Fri 06:00-16:00")
+            );
+            // Setting the same hours again sends nothing.
+            assert_eq!(sched::set_for_service(&ctx, 1, Some(off.id)).await.unwrap(), 0);
+
+            // In use, so it cannot be removed.
+            assert!(sched::delete(&ctx, off.id).await.is_err());
+
+            // New hours replace the write still waiting; only the newest is queued.
+            let two_ranges: Windows = (0..7)
+                .map(|d| if d == 1 { vec![[19 * 60, 21 * 60], [15 * 60, 17 * 60]] } else { vec![] })
+                .collect();
+            let off = sched::update(&ctx, off.id, AccessScheduleInput { name: "Off-peak".into(), windows: two_ranges })
+                .await
+                .expect("update");
+            assert_eq!(off.summary, "Mon 15:00-17:00, 19:00-21:00");
+            let tz = queued("timezone_upsert").await;
+            assert_eq!(tz.len(), 1, "the older write is dropped: {:?}", tz);
+            assert!(tz[0].contains(&format!("MonTime1={}", (1500 << 16) | 1700)));
+            assert!(tz[0].contains(&format!("MonTime2={}", (1900 << 16) | 2100)));
+
+            // The terminal's answer is recorded.
+            sched::record_terminal_result(&pool, &tz[0], 0).await;
+            assert!(sched::get(&ctx, off.id).await.unwrap().terminal_synced_at.is_some());
+            sched::record_terminal_result(&pool, &tz[0], -1004).await;
+            let s = sched::get(&ctx, off.id).await.unwrap();
+            assert!(s.terminal_synced_at.is_none() && s.terminal_error.is_some());
+
+            // A second schedule takes the next rule; four ranges a day are refused.
+            let late = sched::create(&ctx, AccessScheduleInput { name: "Late".into(), windows: weekdays(1200, 1380) })
+                .await
+                .unwrap();
+            assert_eq!(late.time_rule_id, 3);
+            let too_many: Windows =
+                (0..7).map(|d| if d == 2 { vec![[60, 120], [180, 240], [300, 360], [420, 480]] } else { vec![] }).collect();
+            assert!(sched::create(&ctx, AccessScheduleInput { name: "X".into(), windows: too_many }).await.is_err());
+
+            // Reconciliation writes every schedule again, for a reset terminal.
+            crate::service::device_sync::reconcile_all(&ctx).await.expect("reconcile");
+            let tz = queued("timezone_upsert").await;
+            assert!(tz.iter().any(|p| p.contains("TimezoneId=2\t")) && tz.iter().any(|p| p.contains("TimezoneId=3\t")));
+
+            // Back to any hour: the member returns to rule 1, and the hours can go,
+            // their rule emptied on the terminal.
+            assert_eq!(sched::set_for_service(&ctx, 1, None).await.unwrap(), 1);
+            assert!(queued("user_authorize").await.last().unwrap().contains("AuthorizeTimezoneId=1"));
+            assert_eq!(sched::time_rule_for_member(&pool, 7).await, None);
+            sched::delete(&ctx, off.id).await.expect("delete unused");
+            let tz = queued("timezone_upsert").await;
+            let rule2: Vec<_> = tz.iter().filter(|p| p.contains("TimezoneId=2\t")).collect();
+            assert_eq!(rule2.len(), 1);
+            assert!(rule2[0].contains("MonTime1=0\tMonTime2=0"));
         });
     }
 }

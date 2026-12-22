@@ -18,10 +18,12 @@ export interface ServiceDto {
   max_usage_count?: number | null;
   usage_type: string;
   status: string;
-  /** Set on a group plan: exactly how many people take it together. */
+  /** Set on a group plan: how many people take it together (exactly, or at least when `group_open_ended`). */
   group_size?: number | null;
   /** On a group plan, what `price` means. */
   group_pricing?: GroupPricing | null;
+  /** On a group plan: `group_size` is a minimum ("N or more") and the price is per person. */
+  group_open_ended?: boolean;
 }
 
 export type GroupPricing = "total" | "per_person";
@@ -29,6 +31,21 @@ export type GroupPricing = "total" | "per_person";
 /** Group plans are only given out through the Groups page. */
 export function isGroupPlan(s: Pick<ServiceDto, "group_size">): boolean {
   return s.group_size != null;
+}
+
+/** "3 people" or "3+ people" for a group plan. */
+export function groupSizeLabel(s: { group_size?: number | null; group_open_ended?: boolean }): string {
+  if (s.group_size == null) return "";
+  return `${s.group_size}${s.group_open_ended ? "+" : ""} people`;
+}
+
+/** Whether `people` is a size a group plan accepts. */
+export function groupSizeFits(
+  s: { group_size?: number | null; group_open_ended?: boolean },
+  people: number,
+): boolean {
+  if (s.group_size == null) return false;
+  return s.group_open_ended ? people >= s.group_size && people <= 50 : people === s.group_size;
 }
 
 export async function fingerprintStatusGet(): Promise<{
@@ -67,9 +84,57 @@ export interface CreateServiceInput {
   status: "active" | "inactive";
   group_size?: number | null;
   group_pricing?: GroupPricing | null;
+  group_open_ended?: boolean;
 }
 
 export interface UpdateServiceInput extends CreateServiceInput {}
+
+// --- Door hours (off-peak plans) ---
+
+/** Seven days, Sunday first; each up to three [start, end] ranges in minutes after midnight. */
+export type AccessWindows = [number, number][][];
+
+export interface AccessScheduleDto {
+  id: number;
+  name: string;
+  /** The door terminal's Time Rule number it is written to. */
+  time_rule_id: number;
+  windows: AccessWindows;
+  /** When the terminal last accepted these hours; null until it confirms. */
+  terminal_synced_at: string | null;
+  terminal_error: string | null;
+  /** Plans limited to these hours. */
+  service_ids: number[];
+  /** "Mon-Fri 06:00-16:00; Sat 13:00-18:00" */
+  summary: string;
+}
+
+export async function accessScheduleList(): Promise<AccessScheduleDto[]> {
+  return await invoke<AccessScheduleDto[]>("api_access_schedule_list");
+}
+
+export async function accessScheduleCreate(input: { name: string; windows: AccessWindows }): Promise<AccessScheduleDto> {
+  return await invoke<AccessScheduleDto>("api_access_schedule_create", { input });
+}
+
+export async function accessScheduleUpdate(
+  id: number,
+  input: { name: string; windows: AccessWindows }
+): Promise<AccessScheduleDto> {
+  return await invoke<AccessScheduleDto>("api_access_schedule_update", { id, input });
+}
+
+export async function accessScheduleDelete(id: number): Promise<void> {
+  await invoke<void>("api_access_schedule_delete", { id });
+}
+export async function accessScheduleResend(id: number): Promise<number> {
+  return invoke<number>("api_access_schedule_resend", { id });
+}
+
+/** Limits a plan to door hours, or back to any hour with null. Returns how many people were re-sent to the terminal. */
+export async function serviceSetAccessSchedule(serviceId: number, scheduleId: number | null): Promise<number> {
+  return await invoke<number>("api_service_set_access_schedule", { serviceId, scheduleId });
+}
 
 export interface ServiceCategoryCountDto {
   category: string;
@@ -1584,6 +1649,22 @@ export async function transactionReturns(id: number): Promise<TransactionDto[]> 
   return await invoke<TransactionDto[]>("api_transaction_returns", { id });
 }
 
+/** Whether a reversal can be undone, and the record that undid it if it was. */
+export interface ReversalUndoDto {
+  can_undo: boolean;
+  why_not: string | null;
+  undone_by: TransactionDto | null;
+}
+
+export async function transactionReversalUndoState(id: number): Promise<ReversalUndoDto> {
+  return await invoke<ReversalUndoDto>("api_transaction_reversal_undo_state", { id });
+}
+
+/** Undoes a reversal recorded by mistake: books the amount again, erasing nothing. */
+export async function transactionUndoReversal(id: number, reason: string): Promise<TransactionDto> {
+  return await invoke<TransactionDto>("api_transaction_undo_reversal", { id, reason });
+}
+
 /** A note on a transaction. Permanent: notes can be added but never edited or deleted. */
 export interface TransactionNoteDto {
   id: number;
@@ -1615,6 +1696,8 @@ export interface TransactionSummaryGroup {
   service_id: number | null;
   additional_service_id: number | null;
   usage_service_id: number | null;
+  /** Books a reversed amount again; the original already had its cuts taken. */
+  undoes_reversal: boolean;
   count: number;
 }
 
@@ -1643,6 +1726,21 @@ export async function transactionUpdate(
   input: UpdateTransactionInput
 ): Promise<TransactionDto> {
   return await invoke<TransactionDto>("api_transaction_update", { id, input });
+}
+
+/** Puts right a record's payment method, category, description or vendor; never its
+ * amount or date. The reason is kept on the record as a note. */
+export interface CorrectDetailsInput {
+  payment_method_id?: number | null;
+  income_category_id?: number | null;
+  expense_category_id?: number | null;
+  description?: string | null;
+  vendor?: string | null;
+  reason: string;
+}
+
+export async function transactionCorrectDetails(id: number, input: CorrectDetailsInput): Promise<TransactionDto> {
+  return await invoke<TransactionDto>("api_transaction_correct_details", { id, input });
 }
 
 export async function transactionDelete(id: number): Promise<void> {
@@ -4122,6 +4220,7 @@ export interface MemberGroupDto {
   service_name?: string | null;
   group_size?: number | null;
   group_pricing?: GroupPricing | null;
+  group_open_ended?: boolean;
   created_at: string;
   updated_at: string;
   /** Set while a pending group has already paid for the period it will start. */
@@ -4180,6 +4279,14 @@ export interface RenewGroupInput extends GroupPaymentInput {
   subscription_start_date: string;
 }
 
+/** Starts some of a group's pending members on their own date; the rest stay in the group. */
+export interface StartGroupMembersInput extends GroupPaymentInput {
+  member_ids: number[];
+  subscription_start_date: string;
+  /** Only when the group already paid: take a further payment. */
+  record_payment?: boolean | null;
+}
+
 export interface AssignExistingGroupInput {
   name: string;
   notes?: string | null;
@@ -4231,6 +4338,24 @@ export async function memberGroupUpdate(
 
 export async function memberGroupRemoveMember(groupId: number, memberId: number): Promise<MemberGroupDto> {
   return await invoke<MemberGroupDto>("api_member_group_remove_member", { groupId, memberId });
+}
+
+/**
+ * Correction: adds someone to a group with room, on the group's plan from the given
+ * date, without charging. Needs `groups.add_member`.
+ */
+export async function memberGroupAddMember(
+  groupId: number,
+  input: { member_id: number; subscription_start_date: string }
+): Promise<MemberGroupDto> {
+  return await invoke<MemberGroupDto>("api_member_group_add_member", { groupId, input });
+}
+
+/** Starts some of a group's pending members on their own date. A fixed group price is
+ * taken once (at registration or with the first to start); per-person shares are taken
+ * as each person starts. */
+export async function memberGroupStartMembers(groupId: number, input: StartGroupMembersInput): Promise<MemberGroupDto> {
+  return await invoke<MemberGroupDto>("api_member_group_start_members", { groupId, input });
 }
 
 // Changing plan part way through a period

@@ -14,6 +14,7 @@ pub async fn fingerprint_status_get() -> Result<serde_json::Value, String> {
 }
 
 pub mod service;
+pub mod access_schedule;
 pub mod member;
 pub mod status;
 pub mod subscription_change;

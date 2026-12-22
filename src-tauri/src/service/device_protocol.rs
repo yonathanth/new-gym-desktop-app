@@ -292,6 +292,48 @@ pub fn ac_user_authorize(pin: &str, timezone_id: u8, door_id: u8) -> String {
     )
 }
 
+/// `DATA DELETE userauthorize` — removes every door/time-rule grant a user holds.
+///
+/// `DATA UPDATE userauthorize` adds a grant rather than replacing the user's existing
+/// one, and the terminal admits anyone matching *any* grant. Without clearing first, a
+/// member moved from the always-open rule 1 to an off-peak rule keeps rule 1 and is let
+/// in at every hour. Sent immediately before each authorisation.
+pub fn ac_user_unauthorize(pin: &str) -> String {
+    format!("DATA DELETE userauthorize Pin={}", pin)
+}
+
+/// Day columns of the `timezone` table, Sunday first, as the terminal names them.
+const TZ_DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+/// One time range of a Time Rule as the terminal stores it: the start and end as
+/// `HHMM` numbers packed into one integer, start in the high 16 bits. 0 (00:00-00:00)
+/// is an unused range.
+pub fn tz_range_value(start_min: u16, end_min: u16) -> u32 {
+    let hhmm = |m: u16| u32::from(m / 60) * 100 + u32::from(m % 60);
+    (hhmm(start_min) << 16) | hhmm(end_min)
+}
+
+/// `DATA UPDATE timezone` — writes one of the terminal's numbered Time Rules.
+///
+/// `week` is Sunday first; each day has up to three `(start, end)` ranges in minutes
+/// after midnight, and an empty day admits nobody. Holiday columns are left at 0: the
+/// app defines no holidays on the terminal, so they never apply.
+pub fn ac_timezone_upsert(timezone_id: u8, week: &[Vec<(u16, u16)>; 7]) -> String {
+    let mut fields = vec![format!("TimezoneId={}", timezone_id)];
+    for (day, ranges) in TZ_DAYS.iter().zip(week.iter()) {
+        for slot in 0..3 {
+            let value = ranges.get(slot).map(|&(s, e)| tz_range_value(s, e)).unwrap_or(0);
+            fields.push(format!("{}Time{}={}", day, slot + 1, value));
+        }
+    }
+    for hol in 1..=3 {
+        for slot in 1..=3 {
+            fields.push(format!("Hol{}Time{}=0", hol, slot));
+        }
+    }
+    format!("DATA UPDATE timezone {}", fields.join("\t"))
+}
+
 /// A real-time access event from an access-control terminal (`table=rtlog`).
 ///
 /// This firmware reports scans here rather than as ATTLOG records, so this is where
@@ -864,6 +906,27 @@ user uid=905	cardno=	pin=905	password=	group=1	starttime=20200101	endtime=202612
         assert!(cmd.contains("Pin=975"));
         assert!(cmd.contains("AuthorizeTimezoneId=1"));
         assert!(cmd.contains("AuthorizeDoorId=1"));
+    }
+
+    #[test]
+    fn a_time_rule_packs_each_range_as_hhmm_pairs() {
+        // 08:00-12:00 is 800 << 16 | 1200.
+        assert_eq!(tz_range_value(8 * 60, 12 * 60), (800 << 16) | 1200);
+        assert_eq!(tz_range_value(0, 23 * 60 + 59), 2359);
+        assert_eq!(tz_range_value(15 * 60 + 30, 17 * 60 + 5), (1530 << 16) | 1705);
+
+        let mut week: [Vec<(u16, u16)>; 7] = Default::default();
+        // Monday 15:00-17:00 and 19:00-21:00.
+        week[1] = vec![(15 * 60, 17 * 60), (19 * 60, 21 * 60)];
+        let cmd = ac_timezone_upsert(2, &week);
+        assert!(cmd.starts_with("DATA UPDATE timezone TimezoneId=2\t"), "got: {}", cmd);
+        assert!(cmd.contains(&format!("MonTime1={}", (1500 << 16) | 1700)));
+        assert!(cmd.contains(&format!("MonTime2={}", (1900 << 16) | 2100)));
+        assert!(cmd.contains("MonTime3=0"));
+        assert!(cmd.contains("SunTime1=0") && cmd.contains("SatTime3=0"));
+        assert!(cmd.contains("Hol3Time3=0"));
+        // 1 + 7 days x 3 + 3 holidays x 3 fields.
+        assert_eq!(cmd.trim_start_matches("DATA UPDATE timezone ").split('\t').count(), 31);
     }
 
     #[test]
