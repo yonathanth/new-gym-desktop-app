@@ -207,18 +207,11 @@ pub async fn cancel_renewal(
     };
 
     let mut refunds = Vec::new();
+    let mut parts = Vec::new();
     for tx_id in [q.transaction_id, q.trainer_transaction_id].into_iter().flatten() {
-        let row: Option<(f64, Option<i64>, String)> = sqlx::query_as(
-            "SELECT t.amount - COALESCE((SELECT SUM(r.amount) FROM \"transaction\" r \
-                     WHERE r.reference_transaction_id = t.id \
-                       AND r.transaction_type IN ('positive_return', 'negative_return')), 0), \
-                    t.payment_method_id, t.description \
-               FROM \"transaction\" t WHERE t.id = ?",
-        )
-        .bind(tx_id)
-        .fetch_optional(&repo_ctx.pool)
-        .await?;
-        let Some((left, method, description)) = row else { continue };
+        parts.extend(crate::repository::plan_change::payment_parts(&repo_ctx.pool, tx_id).await?);
+    }
+    for (tx_id, left, method, description) in parts {
         if left <= 0.005 {
             continue;
         }

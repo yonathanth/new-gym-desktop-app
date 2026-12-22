@@ -146,6 +146,45 @@ pub async fn api_transaction_returns(
         .map_err(ApiError::from)
 }
 
+/// Whether a reversal can be undone, and the record that undid it if it was.
+#[tauri::command]
+pub async fn api_transaction_reversal_undo_state(
+    svc: State<'_, ServiceContext>,
+    id: i64,
+) -> Result<crate::service::financial::ReversalUndoDto, ApiError> {
+    finance_scope(&svc)?;
+    crate::service::financial::reversal_undo(&svc.repo, id)
+        .await
+        .map_err(ApiError::from)
+}
+
+/// Undoes a reversal recorded by mistake, by booking the amount again.
+#[tauri::command]
+pub async fn api_transaction_undo_reversal(
+    svc: State<'_, ServiceContext>,
+    id: i64,
+    reason: String,
+) -> Result<TransactionDto, ApiError> {
+    crate::api::error::require_perm(&svc, "finance.reverse")?;
+    require_visible_transaction(&svc, id).await?;
+    let created = crate::service::financial::undo_reversal(&svc.repo, id, &reason)
+        .await
+        .map_err(ApiError::from)?;
+    audit::log(
+        &svc,
+        audit::AREA_FINANCE,
+        "undo_reversal",
+        "transaction",
+        created.id,
+        format!(
+            "Undid reversal #{} of {} as #{}. Reason: {}",
+            id, created.amount, created.id, reason.trim()
+        ),
+    )
+    .await;
+    Ok(created)
+}
+
 #[tauri::command]
 pub async fn api_transaction_list(
     svc: State<'_, ServiceContext>,

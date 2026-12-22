@@ -354,6 +354,8 @@ pub fn run() {
         crate::api::financial::api_transaction_update,
         crate::api::financial::api_transaction_delete,
         crate::api::financial::api_transaction_correct_details,
+        crate::api::financial::api_transaction_reversal_undo_state,
+        crate::api::financial::api_transaction_undo_reversal,
         crate::api::financial::api_payment_method_list,
         crate::api::financial::api_payment_method_create,
         crate::api::financial::api_payment_method_update,

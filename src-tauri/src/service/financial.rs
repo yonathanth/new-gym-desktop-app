@@ -506,6 +506,112 @@ pub async fn list_returns_for(
     Ok(out)
 }
 
+/// Whether a reversal can be undone from the Finance page, and what undid it if it was.
+#[derive(Debug, Serialize)]
+pub struct ReversalUndoDto {
+    pub can_undo: bool,
+    pub why_not: Option<String>,
+    pub undone_by: Option<TransactionDto>,
+}
+
+/// Only a reversal recorded by hand can be undone. The refund of a plan change or a
+/// cancelled renewal, or a voided stock report, moved more than money, so putting the
+/// money back alone would leave the rest changed.
+pub async fn reversal_undo(repo_ctx: &RepositoryContext, id: i64) -> Result<ReversalUndoDto, FinancialError> {
+    let reversal = get_transaction(repo_ctx, id).await?;
+    if !["positive_return", "negative_return"].contains(&reversal.transaction_type.as_str()) {
+        return Err(FinancialError::Validation("Only a reversal can be undone".to_string()));
+    }
+    let undone: Option<(i64,)> = sqlx::query_as(
+        "SELECT id FROM \"transaction\" \
+          WHERE reference_transaction_id = ? AND transaction_type IN ('income', 'expense') LIMIT 1",
+    )
+    .bind(id)
+    .fetch_optional(&repo_ctx.pool)
+    .await?;
+    if let Some((undo_id,)) = undone {
+        return Ok(ReversalUndoDto {
+            can_undo: false,
+            why_not: Some("This reversal was already undone".to_string()),
+            undone_by: Some(get_transaction(repo_ctx, undo_id).await?),
+        });
+    }
+    let refused = |why: &str| {
+        Ok(ReversalUndoDto { can_undo: false, why_not: Some(why.to_string()), undone_by: None })
+    };
+    // The record it reversed, and whether either belongs to a stock report.
+    let original: Option<(i64, bool)> = sqlx::query_as(
+        "SELECT o.id, (o.stock_count_id IS NOT NULL OR r.stock_count_id IS NOT NULL) \
+           FROM \"transaction\" r JOIN \"transaction\" o ON o.id = r.reference_transaction_id WHERE r.id = ?",
+    )
+    .bind(id)
+    .fetch_optional(&repo_ctx.pool)
+    .await?;
+    let Some((original_id, inventory)) = original else {
+        return refused("The record this reversed no longer exists");
+    };
+    if inventory {
+        return refused("This belongs to an inventory stock report, so it can't be undone here");
+    }
+    // What the reverse form writes; every automatic refund words it differently.
+    let by_hand = ["Reversal", "Partial reversal"]
+        .iter()
+        .any(|p| reversal.description.starts_with(&format!("{} of #{}:", p, original_id)));
+    if !by_hand {
+        return refused("This refund came from a plan change or a cancelled renewal, so it can't be undone here");
+    }
+    Ok(ReversalUndoDto { can_undo: true, why_not: None, undone_by: None })
+}
+
+/// Undoes a reversal recorded by mistake: books the same amount again, as the kind of
+/// record that was reversed and linked to the reversal. Nothing is erased. It takes the
+/// reversal's date and payment method, so it cancels it exactly wherever it was counted.
+///
+/// The discount and the period stay with the original only, which still carries them.
+pub async fn undo_reversal(repo_ctx: &RepositoryContext, id: i64, reason: &str) -> Result<TransactionDto, FinancialError> {
+    let reason = reason.trim();
+    if reason.is_empty() {
+        return Err(FinancialError::Validation("Say why this reversal is being undone".to_string()));
+    }
+    if reason.chars().count() > MAX_CORRECTION_REASON {
+        return Err(FinancialError::Validation(format!(
+            "Keep the reason under {} characters",
+            MAX_CORRECTION_REASON
+        )));
+    }
+    let state = reversal_undo(repo_ctx, id).await?;
+    if !state.can_undo {
+        return Err(FinancialError::Conflict(
+            state.why_not.unwrap_or_else(|| "This reversal can't be undone".to_string()),
+        ));
+    }
+    // The last condition keeps two clicks from putting the money back twice.
+    let mut tx = repo_ctx.pool.begin().await?;
+    let done = sqlx::query(
+        "INSERT INTO \"transaction\" (transaction_type, amount, transaction_date, description, member_id, \
+                service_id, payment_method_id, income_category_id, payment_status, expense_category_id, vendor, \
+                notes, reference_transaction_id, additional_service_id, usage_service_id, member_group_id) \
+         SELECT o.transaction_type, r.amount, r.transaction_date, 'Undo of reversal #' || r.id || ': ' || o.description, \
+                o.member_id, o.service_id, r.payment_method_id, o.income_category_id, o.payment_status, \
+                o.expense_category_id, o.vendor, ?, r.id, o.additional_service_id, o.usage_service_id, o.member_group_id \
+           FROM \"transaction\" r JOIN \"transaction\" o ON o.id = r.reference_transaction_id \
+          WHERE r.id = ? \
+            AND NOT EXISTS (SELECT 1 FROM \"transaction\" u \
+                             WHERE u.reference_transaction_id = r.id AND u.transaction_type IN ('income', 'expense'))",
+    )
+    .bind(reason)
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
+    if done.rows_affected() == 0 {
+        return Err(FinancialError::Conflict("This reversal was already undone".to_string()));
+    }
+    let new_id = done.last_insert_rowid();
+    tx.commit().await?;
+    let _ = crate::service::sync::mark_for_sync(&repo_ctx.pool, "transaction", new_id).await;
+    get_transaction(repo_ctx, new_id).await
+}
+
 pub async fn list_transactions(
     repo_ctx: &RepositoryContext,
     params: TransactionListParams,

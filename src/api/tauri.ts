@@ -1605,6 +1605,22 @@ export async function transactionReturns(id: number): Promise<TransactionDto[]> 
   return await invoke<TransactionDto[]>("api_transaction_returns", { id });
 }
 
+/** Whether a reversal can be undone, and the record that undid it if it was. */
+export interface ReversalUndoDto {
+  can_undo: boolean;
+  why_not: string | null;
+  undone_by: TransactionDto | null;
+}
+
+export async function transactionReversalUndoState(id: number): Promise<ReversalUndoDto> {
+  return await invoke<ReversalUndoDto>("api_transaction_reversal_undo_state", { id });
+}
+
+/** Undoes a reversal recorded by mistake: books the amount again, erasing nothing. */
+export async function transactionUndoReversal(id: number, reason: string): Promise<TransactionDto> {
+  return await invoke<TransactionDto>("api_transaction_undo_reversal", { id, reason });
+}
+
 /** A note on a transaction. Permanent: notes can be added but never edited or deleted. */
 export interface TransactionNoteDto {
   id: number;
@@ -1636,6 +1652,8 @@ export interface TransactionSummaryGroup {
   service_id: number | null;
   additional_service_id: number | null;
   usage_service_id: number | null;
+  /** Books a reversed amount again; the original already had its cuts taken. */
+  undoes_reversal: boolean;
   count: number;
 }
 

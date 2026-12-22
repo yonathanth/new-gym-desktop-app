@@ -1520,6 +1520,119 @@ mod tests {
         });
     }
 
+    /// Reverses a record the way the Finance page does.
+    async fn reverse_by_hand(ctx: &crate::repository::RepositoryContext, id: i64, amount: f64) -> i64 {
+        let of = crate::service::financial::get_transaction(ctx, id).await.unwrap();
+        let kind = if of.transaction_type == "income" { "negative_return" } else { "positive_return" };
+        let input = serde_json::json!({
+            "transaction_type": kind, "amount": amount, "transaction_date": chrono::Utc::now(),
+            "description": format!("{} of #{}: Recorded by mistake", if amount == of.amount { "Reversal" } else { "Partial reversal" }, id),
+            "member_id": of.member_id, "payment_method_id": of.payment_method_id, "reference_transaction_id": id,
+        });
+        crate::service::financial::create_transaction(ctx, serde_json::from_value(input).unwrap()).await.unwrap().id
+    }
+
+    /// Undoing a reversal keeps all three records, nets out exactly, happens once, and
+    /// does not count the income twice on the dashboard.
+    #[test]
+    fn a_mistaken_reversal_can_be_undone_once() {
+        use crate::service::financial::{create_transaction, get_transaction, reversal_undo, undo_reversal};
+        block_on(async {
+            let pool = memory_pool().await;
+            run_migrations(&pool).await.expect("migrations");
+            let ctx = crate::repository::RepositoryContext { pool: pool.clone() };
+            let (renewal,): (i64,) = sqlx::query_as("SELECT id FROM income_category WHERE name = 'Renewal'").fetch_one(&pool).await.unwrap();
+            let record = |kind: &str, amount: f64| serde_json::from_value(serde_json::json!({
+                "transaction_type": kind, "amount": amount, "transaction_date": chrono::Utc::now(), "description": "Monthly plan",
+                "payment_method_id": 1, "income_category_id": if kind == "income" { Some(renewal) } else { None },
+            })).unwrap();
+            let net = || async {
+                let (v,): (f64,) = sqlx::query_as(
+                    "SELECT CAST(SUM(CASE WHEN transaction_type IN ('income', 'positive_return') THEN amount ELSE -amount END) AS REAL) FROM \"transaction\"",
+                ).fetch_one(&pool).await.unwrap();
+                v
+            };
+
+            let income = create_transaction(&ctx, record("income", 3000.0)).await.unwrap();
+            let reversal = reverse_by_hand(&ctx, income.id, 3000.0).await;
+            assert_eq!(net().await, 0.0);
+            assert!(reversal_undo(&ctx, reversal).await.unwrap().can_undo);
+            assert!(undo_reversal(&ctx, reversal, "  ").await.is_err(), "a reason is required");
+            assert!(undo_reversal(&ctx, income.id, "x").await.is_err(), "an income is not a reversal");
+
+            let undo = undo_reversal(&ctx, reversal, "Reversed by mistake").await.unwrap();
+            let rev = get_transaction(&ctx, reversal).await.unwrap();
+            assert_eq!((undo.transaction_type.as_str(), undo.amount), ("income", 3000.0));
+            assert_eq!(undo.transaction_date, rev.transaction_date, "it cancels the reversal on the reversal's own day");
+            assert_eq!(undo.income_category_id, Some(renewal));
+            assert_eq!(undo.reference_transaction_id, Some(reversal));
+            assert_eq!(net().await, 3000.0);
+            let (kept,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM \"transaction\"").fetch_one(&pool).await.unwrap();
+            assert_eq!(kept, 3, "nothing is erased");
+
+            assert!(undo_reversal(&ctx, reversal, "again").await.is_err(), "it can't be put back twice");
+            assert_eq!(reversal_undo(&ctx, reversal).await.unwrap().undone_by.map(|t| t.id), Some(undo.id));
+
+            let today = chrono::Local::now().date_naive();
+            let d = crate::service::dashboard::dashboard(&ctx, today, today).await.unwrap();
+            assert_eq!(d["current"]["revenue"], 3000.0, "the income counts once");
+            assert_eq!(d["current"]["renewals"], 1);
+
+            // The re-booked income can itself be reversed, and that undone, like any other.
+            let again = reverse_by_hand(&ctx, undo.id, 1000.0).await;
+            assert_eq!(net().await, 2000.0);
+            undo_reversal(&ctx, again, "Reversed by mistake").await.unwrap();
+            assert_eq!(net().await, 3000.0);
+            assert_eq!(crate::repository::plan_change::net_of_returns(&pool, income.id).await.unwrap(), Some(3000.0));
+
+            // An expense works the same way.
+            let expense = create_transaction(&ctx, record("expense", 500.0)).await.unwrap();
+            let back = reverse_by_hand(&ctx, expense.id, 200.0).await;
+            let undone = undo_reversal(&ctx, back, "Reversed by mistake").await.unwrap();
+            assert_eq!((undone.transaction_type.as_str(), undone.amount), ("expense", 200.0));
+            assert_eq!(net().await, 2500.0);
+
+            // One that belongs to a stock report is left to Inventory.
+            let sale = create_transaction(&ctx, record("income", 100.0)).await.unwrap();
+            let returned = reverse_by_hand(&ctx, sale.id, 100.0).await;
+            sqlx::query("UPDATE \"transaction\" SET stock_count_id = 1 WHERE id = ?").bind(sale.id).execute(&pool).await.unwrap();
+            assert!(undo_reversal(&ctx, returned, "x").await.is_err());
+        });
+    }
+
+    /// A member whose payment was reversed by mistake keeps the credit for it once that is
+    /// undone, a cancelled renewal still gives all of it back, and an automatic refund
+    /// can't be undone on its own.
+    #[test]
+    fn an_undone_reversal_keeps_what_the_member_paid() {
+        use crate::service::financial::undo_reversal;
+        block_on(async {
+            let pool = memory_pool().await;
+            run_migrations(&pool).await.expect("migrations");
+            let ctx = crate::repository::RepositoryContext { pool: pool.clone() };
+            let monthly = monthly_plan(&ctx).await;
+            let premium = plan(&ctx, "Premium", 2000.0).await;
+            let id = ten_days_in(&pool, &ctx, monthly).await;
+            let (paid,): (i64,) = sqlx::query_as("SELECT id FROM \"transaction\" WHERE member_id = ? AND amount = 900")
+                .bind(id).fetch_one(&pool).await.unwrap();
+            let reversal = reverse_by_hand(&ctx, paid, 900.0).await;
+            undo_reversal(&ctx, reversal, "Reversed by mistake").await.unwrap();
+            let q = crate::service::plan_change::quote(&ctx, id, premium, None).await.unwrap();
+            assert_eq!(q.paid_basis, 900.0, "the credit is what was paid, as before the mistake");
+
+            let queued = crate::service::renewal::renew_ahead(&ctx, id, renew_input(monthly), None).await.unwrap();
+            let payment = queued.plan.transaction_id.unwrap();
+            let reversal = reverse_by_hand(&ctx, payment, 400.0).await;
+            undo_reversal(&ctx, reversal, "Reversed by mistake").await.unwrap();
+            crate::service::renewal::cancel_renewal(&ctx, id, "Moving away", None).await.unwrap();
+            assert_eq!(crate::repository::plan_change::net_of_returns(&pool, payment).await.unwrap(), Some(0.0), "all of it goes back");
+
+            let refunds: Vec<(i64,)> = sqlx::query_as("SELECT id FROM \"transaction\" WHERE description LIKE 'Refund:%'").fetch_all(&pool).await.unwrap();
+            assert_eq!(refunds.len(), 2, "one for each record holding the money");
+            assert!(undo_reversal(&ctx, refunds[0].0, "x").await.is_err(), "the renewal is gone, so its refund stays");
+        });
+    }
+
     /// Every table and every column survives export and import.
     ///
     /// The export reads the table list from the database itself, so this fails if a
