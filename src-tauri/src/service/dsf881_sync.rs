@@ -64,6 +64,11 @@ const CLEANUP_INTERVAL: Duration = Duration::from_secs(15 * 60);
 /// up scan collection on the others.
 const COMMANDS_PER_PASS: usize = 10;
 const RECORD_PAGE_SIZE: i64 = 50;
+/// The `RecordType` of a scan the terminal recognised but refused, because the person's
+/// expiry has passed. Seen at a gym running three of these terminals: people who were
+/// pending or frozen only ever produced this type, and the normal ones (2, 3) began
+/// once they were activated.
+const RECORD_TYPE_REFUSED: i64 = 16;
 /// How far back a single pass reads when catching up after an outage.
 const MAX_RECORD_PAGES: i64 = 40;
 /// A scan this close to now is someone at the door right now: it gets the full
@@ -1468,6 +1473,13 @@ pub struct Scan {
     pub record_type: i64,
 }
 
+impl Scan {
+    /// The terminal knew the person but kept the door shut.
+    pub fn is_refused(&self) -> bool {
+        self.record_type == RECORD_TYPE_REFUSED
+    }
+}
+
 pub fn parse_scan(v: &Value) -> Option<Scan> {
     let user_id = match v.get("UserID")? {
         Value::String(s) => s.trim().to_string(),
@@ -1563,6 +1575,46 @@ async fn collect_scans(
     Ok(())
 }
 
+/// Why a person was refused, for the door log and the desk. The app's own reason is
+/// only right for a scan happening now; an older one may predate a status change.
+async fn refusal_reason(repo: &RepositoryContext, subject: Option<(&'static str, i64)>, is_live: bool) -> String {
+    if let (Some((subject_type, id)), true) = (subject, is_live) {
+        if let Ok((_, state)) = access_state_for(repo, subject_type, id).await {
+            if !state.enabled {
+                return state.reason.as_str().replace('_', " ");
+            }
+        }
+    }
+    "refused by the terminal".to_string()
+}
+
+/// Writes one scan to the door log, as an entry or as a refusal. Returns why when it
+/// was refused, in which case it is not a visit.
+async fn log_scan(repo: &RepositoryContext, terminal_id: i64, scan: &Scan, is_live: bool) -> Option<String> {
+    let subject = subject_for_pin(&scan.user_id);
+    let detail = format!("record {} type {} user {}", scan.record_id, scan.record_type, scan.user_id);
+    let refused = if scan.is_refused() { Some(refusal_reason(repo, subject, is_live).await) } else { None };
+    let _ = device_access::log_door_event(
+        &repo.pool,
+        device_access::DoorEvent {
+            terminal_id,
+            action: if refused.is_some() { "denied" } else { "granted" },
+            actor_user_id: None,
+            subject_type: subject.map(|(st, _)| st),
+            subject_id: subject.map(|(_, id)| id),
+            reason: match &refused {
+                Some(why) => Some(why.as_str()),
+                None if subject.is_none() => Some("unknown_pin"),
+                None => None,
+            },
+            result: if refused.is_some() { "failed" } else { "ok" },
+            detail: Some(&detail),
+        },
+    )
+    .await;
+    refused
+}
+
 async fn record_scan(app: &AppHandle, repo: &RepositoryContext, t: &DeviceTerminalRecord, scan: &Scan) {
     let serial = t.serial_number.clone().unwrap_or_else(|| format!("t{}", t.id));
     let log_key = format!("dsf881:{}:{}", serial, scan.record_id);
@@ -1575,21 +1627,16 @@ async fn record_scan(app: &AppHandle, repo: &RepositoryContext, t: &DeviceTermin
         .unwrap_or(false);
 
     let subject = subject_for_pin(&scan.user_id);
-    let detail = format!("record {} type {} user {}", scan.record_id, scan.record_type, scan.user_id);
-    let _ = device_access::log_door_event(
-        &repo.pool,
-        device_access::DoorEvent {
-            terminal_id: t.id,
-            action: "granted",
-            actor_user_id: None,
-            subject_type: subject.map(|(st, _)| st),
-            subject_id: subject.map(|(_, id)| id),
-            reason: if subject.is_none() { Some("unknown_pin") } else { None },
-            result: "ok",
-            detail: Some(&detail),
-        },
-    )
-    .await;
+    if let Some(why) = log_scan(repo, t.id, scan, is_live).await {
+        // Turned away: the desk sees the attempt, but it is not a visit.
+        if let (Some((subject_type, id)), true) = (subject, is_live) {
+            if subject_type != SUBJECT_DAY_PASS {
+                let at = occurred_at.unwrap_or_else(Utc::now);
+                crate::service::device_push::announce_refusal(app, repo, subject_type, id, &why, at).await;
+            }
+        }
+        return;
+    }
 
     match subject {
         Some((SUBJECT_STAFF, staff_id)) => {
@@ -1739,6 +1786,56 @@ mod tests {
             .fetch_all(&repo.pool)
             .await
             .unwrap()
+    }
+
+    /// A pending member's scan is kept as a refusal with its reason; a normal one stays
+    /// an entry.
+    #[test]
+    fn a_refused_scan_is_logged_as_denied_and_is_not_a_visit() {
+        tauri::async_runtime::block_on(async {
+            let (repo, front, _, _) = two_terminal_gym().await;
+            sqlx::query(
+                "INSERT INTO member (id, full_name, phone_number, subscription_start_date, subscription_end_date, \
+                                     subscription_status, status) \
+                 VALUES (7, 'Abebe', '0911', datetime('now'), datetime('now', '+30 days'), 'active', 'pending'), \
+                        (8, 'Sara', '0922', datetime('now'), datetime('now', '+30 days'), 'active', 'active')",
+            )
+            .execute(&repo.pool)
+            .await
+            .unwrap();
+            let scan = |record_id, member, record_type| Scan {
+                record_id,
+                user_id: pin_for("member", member),
+                at: Utc::now().timestamp(),
+                record_type,
+            };
+            assert_eq!(log_scan(&repo, front, &scan(1, 7, 16), true).await.as_deref(), Some("pending"));
+            assert_eq!(
+                log_scan(&repo, front, &scan(2, 7, 16), false).await.as_deref(),
+                Some("refused by the terminal"),
+                "an old scan does not claim today's status"
+            );
+            assert_eq!(log_scan(&repo, front, &scan(3, 8, 2), true).await, None, "face");
+            assert_eq!(log_scan(&repo, front, &scan(4, 8, 3), true).await, None, "fingerprint");
+
+            let log: Vec<(i64, String, Option<String>, String)> =
+                sqlx::query_as("SELECT subject_id, action, reason, result FROM door_event_log ORDER BY id")
+                    .fetch_all(&repo.pool)
+                    .await
+                    .unwrap();
+            let row = |id, action: &str, reason: Option<&str>, result: &str| {
+                (id, action.to_string(), reason.map(String::from), result.to_string())
+            };
+            assert_eq!(
+                log,
+                vec![
+                    row(7, "denied", Some("pending"), "failed"),
+                    row(7, "denied", Some("refused by the terminal"), "failed"),
+                    row(8, "granted", None, "ok"),
+                    row(8, "granted", None, "ok"),
+                ]
+            );
+        });
     }
 
     #[test]

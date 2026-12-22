@@ -708,7 +708,7 @@ fn handle_registry(repo: &RepositoryContext, serial: &str, body: &str) {
 /// frozen and suspended people are turned away by the device and never reach the
 /// attendance path at all. Announcing the attempt is what lets the desk see
 /// everyone who tried the door, whatever their status.
-async fn announce_refusal(
+pub(crate) async fn announce_refusal(
     app: &AppHandle,
     repo: &RepositoryContext,
     subject_type: &str,
