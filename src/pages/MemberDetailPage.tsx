@@ -394,6 +394,7 @@ export default function MemberDetailPage({
                 <DetailRow label="Height" value={member.height ? `${member.height} cm` : "—"} />
                 <DetailRow label="Blood Type" value={member.blood_type || "—"} />
                 <DetailRow label="Trainer" value={trainer?.full_name ?? "—"} />
+                {member.heard_from && <DetailRow label="Heard about us" value={member.heard_from} />}
 
                 {member.objective && (
                   <div style={{ gridColumn: "1 / -1", paddingTop: 4 }}>

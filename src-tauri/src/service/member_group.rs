@@ -791,6 +791,7 @@ fn new_person_input(
         telegram_username: None,
         remark: None,
         objective: None,
+        heard_from: None,
         discount_code: None,
         prepaid: None,
     }

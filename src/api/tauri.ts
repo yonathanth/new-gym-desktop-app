@@ -243,6 +243,8 @@ export interface MemberDto {
   telegram_username?: string | null;
   remark?: string | null;
   objective?: string | null;
+  /** How they heard about the gym; null when not recorded. */
+  heard_from?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -286,6 +288,7 @@ export interface CreateMemberInput {
   telegram_username?: string | null;
   remark?: string | null;
   objective?: string | null;
+  heard_from?: string | null;
 }
 
 export interface UpdateMemberInput {
@@ -313,6 +316,8 @@ export interface UpdateMemberInput {
   telegram_username?: string | null;
   remark?: string | null;
   objective?: string | null;
+  /** Leave out to keep what is there; "" clears it. */
+  heard_from?: string | null;
   /** Why the plan, start date or visit count changed. Required for those, which only admins and supervisors may change. */
   change_reason?: string | null;
 }
@@ -692,6 +697,7 @@ export interface ConvertToMemberInput {
   telegram_username?: string | null;
   remark?: string | null;
   objective?: string | null;
+  heard_from?: string | null;
 }
 
 export async function potentialCustomerFetch(): Promise<number> {
@@ -4124,6 +4130,8 @@ export interface AnalyticsDashboard {
   new_by_plan: DashboardPlanCount[];
   /** Membership renewals per package paid for; add up to current.renewals. */
   renewals_by_plan: Array<DashboardPlanCount & { amount: number }>;
+  /** New members by how they heard about the gym; "" = not recorded. Adds up to current.new_members. */
+  new_by_source: Array<{ source: string; count: number; previous: number }>;
   now: {
     active_members: number;
     frozen_members: number;
@@ -4183,6 +4191,8 @@ export async function analyticsPeople(params: {
   q?: string;
   /** Only this package (0 = no package), as counted in new_by_plan / renewals_by_plan. */
   plan?: number | null;
+  /** New members only: this source ("" = not recorded), as counted in new_by_source. */
+  source?: string | null;
   page?: number;
   pageSize?: number;
 }): Promise<AnalyticsPeoplePage> {
@@ -4192,6 +4202,7 @@ export async function analyticsPeople(params: {
     to: params.to,
     q: params.q || null,
     plan: params.plan ?? null,
+    source: params.source ?? null,
     page: params.page ?? 1,
     pageSize: params.pageSize ?? 20,
   });

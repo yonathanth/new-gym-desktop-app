@@ -85,6 +85,7 @@ pub async fn api_potential_customer_convert(
         telegram_username: member.telegram_username.clone(),
         remark: member.remark.clone(),
         objective: member.objective.clone(),
+        heard_from: member.heard_from.clone(),
         created_at: member.created_at,
         updated_at: member.updated_at,
     })

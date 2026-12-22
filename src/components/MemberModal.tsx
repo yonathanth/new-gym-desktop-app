@@ -33,6 +33,7 @@ import TrainerSelect from "./TrainerSelect";
 import { memberTrainerGet, memberTrainerLock, memberTrainerSet } from "../api/tauri";
 import { membersOnPhone, type MemberOnPhoneDto } from "../api/tauri";
 import {
+  HEARD_FROM_OPTIONS,
   getMemberFieldsConfig,
   type OptionalMemberFieldsConfig,
 } from "../utils/memberFieldsConfig";
@@ -104,6 +105,7 @@ export default function MemberModal({
   const [telegramUsername, setTelegramUsername] = useState<string>("");
   const [remark, setRemark] = useState<string>("");
   const [objective, setObjective] = useState<string>("");
+  const [heardFrom, setHeardFrom] = useState<string>("");
 
   // Frozen edit fields
   const [freezeDuration, setFreezeDuration] = useState<string>("");
@@ -254,6 +256,7 @@ export default function MemberModal({
   const showHeight = fieldsConfig.height || Boolean(initial?.height);
   const showTelegram = fieldsConfig.telegramUsername || Boolean(initial?.telegram_username);
   const showObjective = fieldsConfig.objective || Boolean(initial?.objective);
+  const showHeardFrom = fieldsConfig.heardFrom || Boolean(initial?.heard_from);
   const showRemark = fieldsConfig.remark || Boolean(initial?.remark);
   const showFingerprint = fieldsConfig.fingerprint || Boolean(initial?.fingerprint_template);
   const showHealthMetricsSection = !initial && fieldsConfig.healthMetrics;
@@ -334,6 +337,7 @@ export default function MemberModal({
       setTelegramUsername(potentialCustomer.telegram_username || "");
       setRemark(potentialCustomer.remark || "");
       setObjective(potentialCustomer.objective || "");
+      setHeardFrom("");
       setFingerprintTemplate(null);
       setClearFingerprintRequested(false);
       setShowHealthMetrics(false);
@@ -381,6 +385,7 @@ export default function MemberModal({
       setTelegramUsername(initial.telegram_username || "");
       setRemark(initial.remark || "");
       setObjective(initial.objective || "");
+      setHeardFrom(initial.heard_from || "");
 
       // Reset fingerprint states - don't set to "enrolled" string!
       setFingerprintTemplate(null);
@@ -434,6 +439,7 @@ export default function MemberModal({
       setTelegramUsername("");
       setRemark("");
       setObjective("");
+      setHeardFrom("");
       setShowHealthMetrics(false);
       setWeight("");
       setBmi("");
@@ -854,6 +860,7 @@ export default function MemberModal({
           telegram_username: telegramUsername.trim() || null,
           remark: remark.trim() || null,
           objective: objective || null,
+          heard_from: heardFrom || null,
         });
         // Send welcome SMS if checkbox checked
         if (showWelcomeSmsOption && sendWelcomeSms) {
@@ -965,6 +972,7 @@ export default function MemberModal({
           telegram_username: telegramUsername.trim() || initial.telegram_username || null,
           remark: remark.trim() || initial.remark || null,
           objective: objective || initial.objective || null,
+          heard_from: heardFrom,
         };
 
         // Only include service_id if it actually changed
@@ -1090,6 +1098,7 @@ export default function MemberModal({
         telegram_username: telegramUsername.trim() || null,
         remark: remark.trim() || null,
         objective: objective || null,
+        heard_from: heardFrom || null,
         discount_code: collectingPayment && appliedDiscount ? appliedDiscount.discount_code : null,
         discount_amount: collectingPayment && appliedDiscount ? appliedDiscount.discount_amount : null,
       } as any;
@@ -1487,6 +1496,28 @@ export default function MemberModal({
               <option value="Strength / Power">Strength / Power</option>
               <option value="Cardiovascular Development (Strengthening heart & breathing capacity)">Cardiovascular Development (Strengthening heart & breathing capacity)</option>
               <option value="Others">Others</option>
+            </select>
+          </div>
+        )}
+
+        {showHeardFrom && (
+          <div style={{ marginTop: 10 }}>
+            <label className="label" htmlFor="member-heard-from">How did they hear about us? (optional)</label>
+            <select
+              id="member-heard-from"
+              className="select"
+              value={heardFrom}
+              onChange={(e) => setHeardFrom(e.target.value)}
+              style={{ background: "var(--c-0c0c0e)", borderColor: "var(--c-27272e)" }}
+            >
+              <option value="">Not recorded</option>
+              {/* A saved answer that is no longer offered still shows. */}
+              {heardFrom && !HEARD_FROM_OPTIONS.includes(heardFrom) && <option value={heardFrom}>{heardFrom}</option>}
+              {HEARD_FROM_OPTIONS.map((o) => (
+                <option key={o} value={o}>
+                  {o}
+                </option>
+              ))}
             </select>
           </div>
         )}

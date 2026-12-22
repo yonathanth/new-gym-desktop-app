@@ -114,6 +114,25 @@ async fn totals(pool: &SqlitePool, from: &str, to: &str) -> Result<Value, sqlx::
 const NEW_PLAN: &str = "COALESCE(m.service_id, 0)";
 const RENEWAL_PLAN: &str = "COALESCE(t.service_id, m.service_id, 0)";
 
+/// How a member heard about the gym, '' when it was not recorded. Also the filter of
+/// the people list, so a source's count and its list always agree.
+const HEARD_FROM: &str = "COALESCE(TRIM(m.heard_from), '')";
+
+/// New members in a window per source: (source, count).
+async fn by_source(pool: &SqlitePool, from: &str, to: &str) -> Result<Vec<(String, i64)>, sqlx::Error> {
+    sqlx::query_as(&format!(
+        "SELECT {source} AS src, COUNT(*) FROM member m \
+          WHERE date({joined}, 'localtime') BETWEEN ?1 AND ?2 \
+          GROUP BY src ORDER BY src = '', 2 DESC, src",
+        source = HEARD_FROM,
+        joined = JOINED,
+    ))
+    .bind(from)
+    .bind(to)
+    .fetch_all(pool)
+    .await
+}
+
 /// A package's name, or what to call the lack of one.
 fn plan_label(id: &str) -> String {
     format!(
@@ -191,6 +210,18 @@ pub async fn dashboard(repo: &RepositoryContext, from: NaiveDate, to: NaiveDate)
         .map(|(id, label, count, amount)| {
             json!({ "plan_id": id, "label": label, "count": count, "amount": amount,
                     "previous": before_renewed.get(&id).copied().unwrap_or(0) })
+        })
+        .collect();
+
+    // Where new members came from, with the period before for comparison.
+    let source_before: std::collections::HashMap<String, i64> =
+        by_source(pool, &ymd(prev_from), &ymd(prev_to)).await?.into_iter().collect();
+    let new_by_source: Vec<Value> = by_source(pool, &f, &t)
+        .await?
+        .into_iter()
+        .map(|(source, count)| {
+            let previous = source_before.get(&source).copied().unwrap_or(0);
+            json!({ "source": source, "count": count, "previous": previous })
         })
         .collect();
 
@@ -343,6 +374,7 @@ pub async fn dashboard(repo: &RepositoryContext, from: NaiveDate, to: NaiveDate)
         "previous": previous,
         "new_by_plan": new_by_plan,
         "renewals_by_plan": renewals_by_plan,
+        "new_by_source": new_by_source,
         "now": {
             "active_members": active,
             "frozen_members": frozen,
@@ -367,7 +399,8 @@ pub async fn dashboard(repo: &RepositoryContext, from: NaiveDate, to: NaiveDate)
 /// One page of the members who joined (`kind = "new"`) or renewed their membership
 /// (`kind = "renewed"`) in `from..=to` (local dates), newest first. `q` narrows by
 /// name or phone, `plan` to one package (0: none) as counted in `new_by_plan` and
-/// `renewals_by_plan`. Loaded on demand so the dashboard itself stays one light call.
+/// `renewals_by_plan`, `source` new members to one source ('': not recorded) as
+/// counted in `new_by_source`. Loaded on demand so the dashboard itself stays one light call.
 #[allow(clippy::too_many_arguments)]
 pub async fn people(
     repo: &RepositoryContext,
@@ -376,6 +409,7 @@ pub async fn people(
     to: NaiveDate,
     q: Option<&str>,
     plan: Option<i64>,
+    source: Option<&str>,
     page: i64,
     page_size: i64,
 ) -> Result<Value, sqlx::Error> {
@@ -437,20 +471,21 @@ pub async fn people(
     let base = format!(
         "FROM member m WHERE date({}, 'localtime') BETWEEN ?1 AND ?2 \
            AND (m.full_name LIKE ?3 OR m.phone_number LIKE ?3) \
-           AND (?4 IS NULL OR {} = ?4)",
-        JOINED, NEW_PLAN
+           AND (?4 IS NULL OR {} = ?4) AND (?5 IS NULL OR {} = ?5)",
+        JOINED, NEW_PLAN, HEARD_FROM
     );
     let (total,): (i64,) = sqlx::query_as(&format!("SELECT COUNT(*) {}", base))
         .bind(&f)
         .bind(&t)
         .bind(&like)
         .bind(plan)
+        .bind(source)
         .fetch_one(pool)
         .await?;
     let rows: Vec<(i64, String, String, Option<String>, String, String)> = sqlx::query_as(&format!(
         "SELECT m.id, m.full_name, m.phone_number, (SELECT name FROM service WHERE id = m.service_id), \
                 CAST({joined} AS TEXT), m.status \
-           {base} ORDER BY julianday({joined}) DESC LIMIT ?5 OFFSET ?6",
+           {base} ORDER BY julianday({joined}) DESC LIMIT ?6 OFFSET ?7",
         joined = JOINED,
         base = base
     ))
@@ -458,6 +493,7 @@ pub async fn people(
     .bind(&t)
     .bind(&like)
     .bind(plan)
+    .bind(source)
     .bind(page_size)
     .bind(offset)
     .fetch_all(pool)
@@ -539,14 +575,53 @@ mod tests {
             assert!(renewals_by_plan.iter().any(|p| p["label"] == "Monthly" && p["count"] == 1));
 
             // A package's list holds exactly the people its count is about.
-            let monthly_new = people(&repo, "new", today, today, None, Some(1), 1, 20).await.unwrap();
+            let monthly_new = people(&repo, "new", today, today, None, Some(1), None, 1, 20).await.unwrap();
             assert_eq!(monthly_new["total"], 2);
-            let none_new = people(&repo, "new", today, today, None, Some(0), 1, 20).await.unwrap();
+            let none_new = people(&repo, "new", today, today, None, Some(0), None, 1, 20).await.unwrap();
             assert_eq!(none_new["items"][0]["full_name"], "Kebede");
-            let quarterly_ren = people(&repo, "renewed", today, today, None, Some(2), 1, 20).await.unwrap();
+            let quarterly_ren = people(&repo, "renewed", today, today, None, Some(2), None, 1, 20).await.unwrap();
             assert_eq!((quarterly_ren["total"].as_i64(), quarterly_ren["events"].as_i64()), (Some(1), Some(2)));
-            let all_ren = people(&repo, "renewed", today, today, None, None, 1, 20).await.unwrap();
+            let all_ren = people(&repo, "renewed", today, today, None, None, None, 1, 20).await.unwrap();
             assert_eq!(all_ren["events"], 3, "no package filter: everything, as before");
+        });
+    }
+
+    #[test]
+    fn new_members_split_by_how_they_heard_add_up_and_filter_the_list() {
+        block_on(async {
+            let pool = crate::db::test_pool().await;
+            let repo = RepositoryContext { pool: pool.clone() };
+            // Today: two from TikTok, one from a friend, two not recorded (never asked,
+            // or blank). Last week: one from TikTok.
+            exec(&pool, "INSERT INTO member (id, full_name, phone_number, first_registered_at, subscription_start_date,
+                                             subscription_end_date, subscription_status, status, heard_from)
+                         VALUES (1, 'Abebe', '0911', datetime('now'), datetime('now'), datetime('now', '+30 days'), 'active', 'active', 'TikTok'),
+                                (2, 'Sara', '0922', datetime('now'), datetime('now'), datetime('now', '+30 days'), 'active', 'active', 'TikTok'),
+                                (3, 'Kebede', '0933', datetime('now'), datetime('now'), datetime('now', '+30 days'), 'active', 'active', 'Friend or family'),
+                                (4, 'Hana', '0944', datetime('now'), datetime('now'), datetime('now', '+30 days'), 'active', 'active', NULL),
+                                (5, 'Liya', '0955', datetime('now'), datetime('now'), datetime('now', '+30 days'), 'active', 'active', ' '),
+                                (6, 'Dawit', '0966', datetime('now', '-7 days'), datetime('now'), datetime('now', '+30 days'), 'active', 'active', 'TikTok')").await;
+
+            let today = chrono::Local::now().date_naive();
+            let from = today - Duration::days(4);
+            let d = dashboard(&repo, from, today).await.unwrap();
+            let rows: Vec<(String, i64, i64)> = d["new_by_source"].as_array().unwrap().iter()
+                .map(|s| (s["source"].as_str().unwrap().to_string(), s["count"].as_i64().unwrap(), s["previous"].as_i64().unwrap()))
+                .collect();
+            assert_eq!(
+                rows,
+                vec![("TikTok".into(), 2, 1), ("Friend or family".into(), 1, 0), (String::new(), 2, 0)],
+                "biggest first, not recorded last"
+            );
+            assert_eq!(rows.iter().map(|r| r.1).sum::<i64>(), d["current"]["new_members"].as_i64().unwrap());
+
+            for (source, count, _) in &rows {
+                let list = people(&repo, "new", from, today, None, None, Some(source), 1, 20).await.unwrap();
+                assert_eq!(list["total"].as_i64(), Some(*count), "the list behind '{}'", source);
+                assert_eq!(list["items"].as_array().unwrap().len() as i64, *count);
+            }
+            let one = people(&repo, "new", from, today, Some("Sara"), None, Some("TikTok"), 1, 20).await.unwrap();
+            assert_eq!(one["total"], 1, "search still narrows within a source");
         });
     }
 }

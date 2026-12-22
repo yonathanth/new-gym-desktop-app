@@ -30,6 +30,8 @@ pub struct MemberRecord {
     pub telegram_username: Option<String>,
     pub remark: Option<String>,
     pub objective: Option<String>,
+    /// How they heard about the gym; None when it was not recorded.
+    pub heard_from: Option<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -85,6 +87,7 @@ pub async fn insert_member(
     telegram_username: Option<&str>,
     remark: Option<&str>,
     objective: Option<&str>,
+    heard_from: Option<&str>,
 ) -> Result<MemberRecord, sqlx::Error> {
     let mut tx = pool.begin().await?;
     
@@ -104,8 +107,8 @@ pub async fn insert_member(
             full_name, phone_number, email, profile_image_url, fingerprint_template,
             subscription_start_date, subscription_end_date, subscription_used_count, 
             subscription_status, status, service_id, goals, blood_type,
-            age, height, telegram_username, remark, objective
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 'active', ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            age, height, telegram_username, remark, objective, heard_from
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 'active', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
     )
     .bind(full_name)
     .bind(phone_number)
@@ -123,6 +126,7 @@ pub async fn insert_member(
     .bind(telegram_username)
     .bind(remark)
     .bind(objective)
+    .bind(heard_from)
     .execute(&mut *tx)
     .await?;
 
@@ -447,6 +451,7 @@ pub async fn update_member(
     telegram_username: Option<&str>,
     remark: Option<&str>,
     objective: Option<&str>,
+    heard_from: Option<&str>,
 ) -> Result<MemberRecord, sqlx::Error> {
     
     let mut tx = pool.begin().await?;
@@ -536,6 +541,7 @@ pub async fn update_member(
             telegram_username = COALESCE(?, telegram_username), 
             remark = COALESCE(?, remark), 
             objective = COALESCE(?, objective), 
+            heard_from = NULLIF(COALESCE(?, heard_from), ''), 
             updated_at = CURRENT_TIMESTAMP
             {} 
         WHERE id = ?",
@@ -563,6 +569,7 @@ pub async fn update_member(
         .bind(telegram_username)
         .bind(remark)
         .bind(objective)
+        .bind(heard_from)
         .bind(id)
         .execute(&mut *tx)
         .await?;
