@@ -109,8 +109,8 @@ export const OPTIONAL_FIELDS_DEFINITIONS: FieldDefinition[] = [
   },
 ];
 
-/** What reception can pick for "How they heard about us". Saved as written here. */
-export const HEARD_FROM_OPTIONS = [
+/** The sources reception starts with for "How they heard about us"; Settings can change them. */
+export const DEFAULT_HEARD_FROM_OPTIONS = [
   "TikTok",
   "Instagram",
   "Facebook",
@@ -139,6 +139,27 @@ export const DEFAULT_OPTIONAL_FIELDS: OptionalMemberFieldsConfig = {
 };
 
 const STORAGE_KEY = "member_optional_fields_config";
+const HEARD_FROM_KEY = "member_heard_from_options";
+
+/** What reception can pick for "How they heard about us", in order. */
+export function getHeardFromOptions(): string[] {
+  try {
+    const list: unknown = JSON.parse(localStorage.getItem(HEARD_FROM_KEY) ?? "null");
+    if (Array.isArray(list)) {
+      const clean = list.filter((o): o is string => typeof o === "string" && o.trim() !== "");
+      if (clean.length > 0) return clean;
+    }
+  } catch {
+    // Unreadable: fall back to the defaults.
+  }
+  return [...DEFAULT_HEARD_FROM_OPTIONS];
+}
+
+/** Members keep the answer they were saved with, even when its option is removed. */
+export function saveHeardFromOptions(options: string[], change: string): void {
+  localStorage.setItem(HEARD_FROM_KEY, JSON.stringify(options));
+  auditNote("settings", `"How they heard about us" options: ${change}`);
+}
 
 export function getMemberFieldsConfig(): OptionalMemberFieldsConfig {
   try {
