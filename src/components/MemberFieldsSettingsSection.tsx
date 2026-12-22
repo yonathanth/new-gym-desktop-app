@@ -2,6 +2,9 @@ import { useState, useEffect } from "react";
 import {
   getMemberFieldsConfig,
   saveMemberFieldsConfig,
+  DEFAULT_HEARD_FROM_OPTIONS,
+  getHeardFromOptions,
+  saveHeardFromOptions,
   DEFAULT_OPTIONAL_FIELDS,
   OPTIONAL_FIELDS_DEFINITIONS,
   type OptionalMemberFieldsConfig,
@@ -10,6 +13,112 @@ import {
 
 interface Props {
   onShowToast?: (msg: string) => void;
+}
+
+/** Adds and removes the sources offered for "How they heard about us". */
+function HeardFromOptions({ onSaved }: { onSaved: () => void }) {
+  const [options, setOptions] = useState<string[]>(getHeardFromOptions);
+  const [text, setText] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const isDefault = options.join("\n") === DEFAULT_HEARD_FROM_OPTIONS.join("\n");
+
+  const save = (next: string[], change: string) => {
+    setOptions(next);
+    saveHeardFromOptions(next, change);
+    setError(null);
+    onSaved();
+  };
+
+  const add = () => {
+    const name = text.trim().replace(/\s+/g, " ");
+    if (!name) return;
+    if (options.some((o) => o.toLowerCase() === name.toLowerCase())) {
+      setError(`"${name}" is already on the list.`);
+      return;
+    }
+    // "Other" stays last, where people look for it.
+    const at = options[options.length - 1] === "Other" ? options.length - 1 : options.length;
+    save([...options.slice(0, at), name, ...options.slice(at)], `added ${name}`);
+    setText("");
+  };
+
+  return (
+    <div style={{ marginTop: 14, paddingTop: 14, borderTop: "1px solid var(--c-27272e)", display: "grid", gap: 10 }}>
+      <div>
+        <div style={{ fontSize: 13.5, fontWeight: 600, color: "var(--c-ffffff)" }}>Choices for "How They Heard About Us"</div>
+        <div style={{ fontSize: 12, color: "var(--c-94a3b8)", marginTop: 3 }}>
+          Removing a choice only stops it being offered. Members who already have it keep it, and Analytics still counts it.
+        </div>
+      </div>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+        {options.map((o) => (
+          <span
+            key={o}
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 6,
+              maxWidth: "100%",
+              padding: "4px 4px 4px 12px",
+              borderRadius: 999,
+              border: "1px solid var(--c-27272e)",
+              background: "var(--c-141417)",
+              color: "var(--c-cbd5e1)",
+              fontSize: 13,
+              overflowWrap: "anywhere",
+            }}
+          >
+            {o}
+            <button
+              type="button"
+              className="button ghost"
+              aria-label={`Remove ${o}`}
+              title={options.length === 1 ? "Keep at least one choice" : `Remove ${o}`}
+              disabled={options.length === 1}
+              onClick={() => save(options.filter((x) => x !== o), `removed ${o}`)}
+              style={{ fontSize: 11, lineHeight: 1, padding: "5px 7px", borderRadius: 999 }}
+            >
+              ✕
+            </button>
+          </span>
+        ))}
+      </div>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+        <input
+          className="input"
+          value={text}
+          maxLength={40}
+          aria-label="New choice"
+          placeholder="Add a choice, e.g. YouTube"
+          onChange={(e) => {
+            setText(e.target.value);
+            setError(null);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              add();
+            }
+          }}
+          style={{ maxWidth: 260, fontSize: 13 }}
+        />
+        <button type="button" className="button" disabled={!text.trim()} onClick={add} style={{ fontSize: 12.5, padding: "7px 14px" }}>
+          Add
+        </button>
+        {!isDefault && (
+          <button
+            type="button"
+            className="button ghost"
+            onClick={() => save([...DEFAULT_HEARD_FROM_OPTIONS], "back to the original list")}
+            style={{ fontSize: 12, padding: "6px 12px" }}
+          >
+            Restore original list
+          </button>
+        )}
+        {error && <span role="alert" style={{ fontSize: 12, color: "var(--c-f87171)" }}>{error}</span>}
+      </div>
+    </div>
+  );
 }
 
 export default function MemberFieldsSettingsSection({ onShowToast }: Props) {
@@ -207,6 +316,7 @@ export default function MemberFieldsSettingsSection({ onShowToast }: Props) {
                   );
                 })}
               </div>
+              {config.heardFrom && items.some((d) => d.key === "heardFrom") && <HeardFromOptions onSaved={() => showFeedback()} />}
             </div>
           );
         })}

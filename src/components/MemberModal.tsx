@@ -33,7 +33,7 @@ import TrainerSelect from "./TrainerSelect";
 import { memberTrainerGet, memberTrainerLock, memberTrainerSet } from "../api/tauri";
 import { membersOnPhone, type MemberOnPhoneDto } from "../api/tauri";
 import {
-  HEARD_FROM_OPTIONS,
+  getHeardFromOptions,
   getMemberFieldsConfig,
   type OptionalMemberFieldsConfig,
 } from "../utils/memberFieldsConfig";
@@ -106,6 +106,7 @@ export default function MemberModal({
   const [remark, setRemark] = useState<string>("");
   const [objective, setObjective] = useState<string>("");
   const [heardFrom, setHeardFrom] = useState<string>("");
+  const [heardFromOptions, setHeardFromOptions] = useState<string[]>(getHeardFromOptions);
 
   // Frozen edit fields
   const [freezeDuration, setFreezeDuration] = useState<string>("");
@@ -245,6 +246,7 @@ export default function MemberModal({
   useEffect(() => {
     if (open) {
       setFieldsConfig(getMemberFieldsConfig());
+      setHeardFromOptions(getHeardFromOptions());
     }
   }, [open]);
 
@@ -1512,8 +1514,8 @@ export default function MemberModal({
             >
               <option value="">Not recorded</option>
               {/* A saved answer that is no longer offered still shows. */}
-              {heardFrom && !HEARD_FROM_OPTIONS.includes(heardFrom) && <option value={heardFrom}>{heardFrom}</option>}
-              {HEARD_FROM_OPTIONS.map((o) => (
+              {heardFrom && !heardFromOptions.includes(heardFrom) && <option value={heardFrom}>{heardFrom}</option>}
+              {heardFromOptions.map((o) => (
                 <option key={o} value={o}>
                   {o}
                 </option>
