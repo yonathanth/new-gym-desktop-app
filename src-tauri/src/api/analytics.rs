@@ -110,6 +110,7 @@ pub async fn api_analytics_people(
     to: String,
     q: Option<String>,
     plan: Option<i64>,
+    source: Option<String>,
     page: Option<i64>,
     page_size: Option<i64>,
 ) -> Result<serde_json::Value, crate::api::error::ApiError> {
@@ -122,7 +123,7 @@ pub async fn api_analytics_people(
         return Err(crate::api::error::ApiError::Validation("kind must be 'new' or 'renewed'".into()));
     }
     let (from, to) = (parse(&from)?, parse(&to)?);
-    crate::service::dashboard::people(&svc.repo, &kind, from, to, q.as_deref(), plan, page.unwrap_or(1), page_size.unwrap_or(20))
+    crate::service::dashboard::people(&svc.repo, &kind, from, to, q.as_deref(), plan, source.as_deref(), page.unwrap_or(1), page_size.unwrap_or(20))
         .await
         .map_err(|e| crate::api::error::ApiError::Database(e.to_string()))
 }

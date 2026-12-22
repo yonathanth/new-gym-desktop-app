@@ -41,6 +41,7 @@ export default function MemberFieldsSettingsSection({ onShowToast }: Props) {
       healthMetrics: true,
       trainer: true,
       registrationFee: true,
+      heardFrom: true,
     };
     setConfig(allEnabled);
     saveMemberFieldsConfig(allEnabled);

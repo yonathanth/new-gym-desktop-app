@@ -33,6 +33,7 @@ pub struct MemberDto {
     pub telegram_username: Option<String>,
     pub remark: Option<String>,
     pub objective: Option<String>,
+    pub heard_from: Option<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -96,6 +97,9 @@ pub struct CreateMemberInput {
     pub telegram_username: Option<String>,
     pub remark: Option<String>,
     pub objective: Option<String>,
+    /// How they heard about the gym.
+    #[serde(default)]
+    pub heard_from: Option<String>,
     #[serde(default)]
     pub discount_code: Option<String>,
     /// The plan was already paid online (someone joining from the website): its payment
@@ -125,6 +129,9 @@ pub struct UpdateMemberInput {
     pub telegram_username: Option<String>,
     pub remark: Option<String>,
     pub objective: Option<String>,
+    /// How they heard about the gym: absent keeps what is there, empty clears it.
+    #[serde(default)]
+    pub heard_from: Option<String>,
     /// Why the plan, start date or visit count was changed by hand. Required for those
     /// changes, which only admins and supervisors may make: a payment explains every
     /// other change to a period, so this is what explains these.
@@ -510,6 +517,7 @@ async fn create_member_validated(
         input.telegram_username.as_deref().map(|s| s.trim()).filter(|s| !s.is_empty()),
         input.remark.as_deref().map(|s| s.trim()).filter(|s| !s.is_empty()),
         input.objective.as_deref().map(|s| s.trim()).filter(|s| !s.is_empty()),
+        input.heard_from.as_deref().map(|s| s.trim()).filter(|s| !s.is_empty()),
     )
     .await
     {
@@ -605,6 +613,7 @@ async fn create_member_validated(
         telegram_username: updated_member.telegram_username.clone(),
         remark: updated_member.remark.clone(),
         objective: updated_member.objective.clone(),
+        heard_from: updated_member.heard_from.clone(),
         created_at: updated_member.created_at,
         updated_at: updated_member.updated_at,
     })
@@ -643,6 +652,7 @@ pub async fn get_member_by_id(
         telegram_username: member.telegram_username.clone(),
         remark: member.remark.clone(),
         objective: member.objective.clone(),
+        heard_from: member.heard_from.clone(),
         created_at: member.created_at,
         updated_at: member.updated_at,
     })
@@ -752,6 +762,7 @@ pub async fn update_member(
         input.telegram_username.as_deref().map(|s| s.trim()).filter(|s| !s.is_empty()),
         input.remark.as_deref().map(|s| s.trim()).filter(|s| !s.is_empty()),
         input.objective.as_deref().map(|s| s.trim()).filter(|s| !s.is_empty()),
+        input.heard_from.as_deref().map(|s| s.trim()),
     )
     .await?;
     
@@ -875,6 +886,7 @@ pub async fn update_member(
         telegram_username: updated_member.telegram_username.clone(),
         remark: updated_member.remark.clone(),
         objective: updated_member.objective.clone(),
+        heard_from: updated_member.heard_from.clone(),
         created_at: updated_member.created_at,
         updated_at: updated_member.updated_at,
     })

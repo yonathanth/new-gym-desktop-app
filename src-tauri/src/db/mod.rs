@@ -1926,7 +1926,7 @@ mod tests {
             subscription_start_date: Some(chrono::Utc::now()), payment_method_id,
             registration_fee_amount: Some(200.0), includes_trainer: None, trainer_add_on_amount: None,
             record_payment: None, goals: None, blood_type: None, age: None, height: None,
-            telegram_username: None, remark: None, objective: None, discount_code: None,
+            telegram_username: None, remark: None, objective: None, heard_from: None, discount_code: None,
             prepaid: None,
         }
     }
@@ -2486,8 +2486,38 @@ mod tests {
             profile_image_url: None, fingerprint_template: None, subscription_start_date: None,
             subscription_used_count: None, freeze_duration_requested: None, frozen_start_date: None,
             frozen_reason: None, goals: None, blood_type: None, age: None, height: None,
-            telegram_username: None, remark: None, objective: None, change_reason: Some("Fixing a mistake".into()),
+            telegram_username: None, remark: None, objective: None, heard_from: None, change_reason: Some("Fixing a mistake".into()),
         }
+    }
+
+    /// How a member heard about the gym is saved on registration, kept by edits that do
+    /// not mention it, changed, and cleared.
+    #[test]
+    fn how_a_member_heard_about_the_gym_is_kept_changed_and_cleared() {
+        block_on(async {
+            let pool = memory_pool().await;
+            run_migrations(&pool).await.expect("migrations");
+            let ctx = crate::repository::RepositoryContext { pool: pool.clone() };
+            let monthly = monthly_plan(&ctx).await;
+            let mut input = member_input("Abebe", "0911000001", monthly, None);
+            input.status = Some("pending".into());
+            input.heard_from = Some(" TikTok ".into());
+            let m = crate::service::member::create_member(&ctx, None, input).await.unwrap();
+            assert_eq!(m.heard_from.as_deref(), Some("TikTok"));
+
+            for (sent, kept) in [(None, Some("TikTok")), (Some("Instagram"), Some("Instagram")), (Some(""), None)] {
+                let mut fix = edit_input(&m);
+                fix.heard_from = sent.map(String::from);
+                let after = crate::service::member::update_member(&ctx, None, m.id, fix).await.unwrap();
+                assert_eq!(after.heard_from.as_deref(), kept, "after sending {:?}", sent);
+                assert_eq!(after.full_name, "Abebe");
+            }
+
+            let mut unasked = member_input("Sara", "0911000002", monthly, None);
+            unasked.status = Some("pending".into());
+            let m = crate::service::member::create_member(&ctx, None, unasked).await.unwrap();
+            assert_eq!(m.heard_from, None);
+        });
     }
 
     /// A corrected period keeps what was paid for it, so a plan change after a

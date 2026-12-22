@@ -357,8 +357,8 @@ async fn import_v1(repo_ctx: &RepositoryContext, bundle: ExportBundleV1) -> Resu
                 subscription_status, status, service_id, first_registered_at, goals, blood_type,
                 membership_tier, frozen, frozen_start_date, frozen_until_date, frozen_reason,
                 freeze_duration_requested, age, height, telegram_username, remark, objective,
-                created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                heard_from, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
         )
         .bind(m.id)
         .bind(&m.full_name)
@@ -386,6 +386,7 @@ async fn import_v1(repo_ctx: &RepositoryContext, bundle: ExportBundleV1) -> Resu
         .bind(&m.telegram_username)
         .bind(&m.remark)
         .bind(&m.objective)
+        .bind(&m.heard_from)
         .bind(m.created_at)
         .bind(m.updated_at)
         .execute(&mut *tx)

@@ -12,6 +12,7 @@ export interface OptionalMemberFieldsConfig {
   healthMetrics: boolean;
   trainer: boolean;
   registrationFee: boolean;
+  heardFrom: boolean;
 }
 
 export type OptionalFieldKey = keyof OptionalMemberFieldsConfig;
@@ -73,6 +74,12 @@ export const OPTIONAL_FIELDS_DEFINITIONS: FieldDefinition[] = [
     description: "Free-form medical notes, injuries, or staff comments",
   },
   {
+    key: "heardFrom",
+    label: "How They Heard About Us",
+    category: "Demographics & Profile",
+    description: "TikTok, a friend, walking by… counted in Analytics → Members",
+  },
+  {
     // The storage key stays "fingerprint" deliberately: it is persisted in
     // localStorage and renaming it would silently reset the setting to off for every
     // gym that already configured it. Only the wording generalises.
@@ -102,6 +109,18 @@ export const OPTIONAL_FIELDS_DEFINITIONS: FieldDefinition[] = [
   },
 ];
 
+/** What reception can pick for "How they heard about us". Saved as written here. */
+export const HEARD_FROM_OPTIONS = [
+  "TikTok",
+  "Instagram",
+  "Facebook",
+  "Telegram",
+  "Google / Website",
+  "Friend or family",
+  "Walked by / Signboard",
+  "Other",
+];
+
 /** By default, all optional fields are false so registration is minimal & fast */
 export const DEFAULT_OPTIONAL_FIELDS: OptionalMemberFieldsConfig = {
   dateOfBirth: false,
@@ -116,6 +135,7 @@ export const DEFAULT_OPTIONAL_FIELDS: OptionalMemberFieldsConfig = {
   healthMetrics: false,
   trainer: false,
   registrationFee: false,
+  heardFrom: false,
 };
 
 const STORAGE_KEY = "member_optional_fields_config";

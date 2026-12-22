@@ -315,6 +315,7 @@ async fn apply_join(
             telegram_username: None,
             remark: None,
             objective: None,
+            heard_from: None,
             discount_code: None,
             prepaid: Some(prepaid),
         },

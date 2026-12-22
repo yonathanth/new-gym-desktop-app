@@ -312,6 +312,9 @@ pub struct ConvertToMemberInput {
     pub telegram_username: Option<String>,
     pub remark: Option<String>,
     pub objective: Option<String>,
+    /// How they heard about the gym.
+    #[serde(default)]
+    pub heard_from: Option<String>,
 }
 
 pub async fn convert_to_member(
@@ -422,6 +425,7 @@ pub async fn convert_to_member(
         telegram_username,
         remark,
         objective,
+        input.heard_from.as_deref().map(|s| s.trim()).filter(|s| !s.is_empty()),
     )
     .await?;
 

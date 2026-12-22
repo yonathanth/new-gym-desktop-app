@@ -25,6 +25,7 @@ import {
   TH,
   UI,
 } from "../components/ui/PageKit";
+import { getMemberFieldsConfig } from "../utils/memberFieldsConfig";
 import FinanceFromTag from "../components/FinanceFromTag";
 
 /*
@@ -596,6 +597,8 @@ function MemberMovement({
   const [opened, setOpened] = useState(false);
   /** The package the list is narrowed to, from a click on its breakdown. */
   const [plan, setPlan] = useState<{ id: number; label: string } | null>(null);
+  /** Or to one source, "" being not recorded. Only one of the two at a time. */
+  const [source, setSource] = useState<string | null>(null);
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState("");
   const [q, setQ] = useState("");
@@ -609,15 +612,19 @@ function MemberMovement({
     return () => window.clearTimeout(t);
   }, [search]);
 
-  useEffect(() => setPage(1), [kind, q, from, to, plan]);
-  // A package filter belongs to the range it was picked in.
-  useEffect(() => setPlan(null), [from, to]);
+  useEffect(() => setPage(1), [kind, q, from, to, plan, source]);
+  const clearFilter = () => {
+    setPlan(null);
+    setSource(null);
+  };
+  // A filter belongs to the range it was picked in.
+  useEffect(clearFilter, [from, to]);
 
   useEffect(() => {
     if (!opened) return;
     let cancelled = false;
     setLoading(true);
-    analyticsPeople({ kind, from, to, q, plan: plan?.id ?? null, page, pageSize: PAGE })
+    analyticsPeople({ kind, from, to, q, plan: plan?.id ?? null, source, page, pageSize: PAGE })
       .then((r) => {
         if (cancelled) return;
         setRes(r);
@@ -628,16 +635,20 @@ function MemberMovement({
     return () => {
       cancelled = true;
     };
-  }, [opened, kind, from, to, q, page, plan]);
+  }, [opened, kind, from, to, q, page, plan, source]);
 
   const cur = data.current;
   const prev = data.previous;
   const vsBefore = (n: number) => `${n} before`;
   const showPlan = (k: "new" | "renewed", p: { plan_id: number; label: string }) => {
     setKind(k);
+    setSource(null);
     setPlan({ id: p.plan_id, label: p.label });
     setOpened(true);
   };
+  const sourceLabel = (s: string) => s || "Not recorded";
+  // Shown once it is asked for or anyone in the period has an answer.
+  const showSources = getMemberFieldsConfig().heardFrom || data.new_by_source.some((s) => s.source !== "");
 
   return (
     <div style={{ display: "grid", gap: 12 }}>
@@ -650,7 +661,7 @@ function MemberMovement({
           before={prev.new_members}
           onClick={() => {
             setKind("new");
-            setPlan(null);
+            clearFilter();
             setOpened(true);
           }}
           hint="Show who joined"
@@ -662,7 +673,7 @@ function MemberMovement({
           before={prev.renewals}
           onClick={() => {
             setKind("renewed");
-            setPlan(null);
+            clearFilter();
             setOpened(true);
           }}
           hint="Show who renewed"
@@ -696,6 +707,24 @@ function MemberMovement({
             selected={kind === "renewed" && plan ? data.renewals_by_plan.findIndex((p) => p.plan_id === plan.id) : null}
           />
         </div>
+        {showSources && (
+          <div style={{ ...CARD, display: "grid", gap: 12, alignContent: "start" }}>
+            <SectionTitle title="How new members heard about us" sub="click a source to see who" />
+            <BarList
+              items={data.new_by_source.map((s) => ({ label: sourceLabel(s.source), value: s.count, note: vsBefore(s.previous) }))}
+              format={(n) => compact(n)}
+              empty="Nobody joined in this period."
+              color={C.members}
+              onSelect={(i) => {
+                setKind("new");
+                setPlan(null);
+                setSource(data.new_by_source[i].source);
+                setOpened(true);
+              }}
+              selected={kind === "new" && source !== null ? data.new_by_source.findIndex((s) => s.source === source) : null}
+            />
+          </div>
+        )}
       </div>
 
       <div style={{ ...KIT_CARD, overflow: "hidden" }}>
@@ -714,7 +743,7 @@ function MemberMovement({
             value={kind}
             onChange={(k) => {
               setKind(k);
-              setPlan(null);
+              clearFilter();
             }}
             tabs={[
               { id: "new", label: "New members", count: cur.new_members },
@@ -733,6 +762,17 @@ function MemberMovement({
                   style={{ fontSize: 12, padding: "4px 10px", borderRadius: 999 }}
                 >
                   Package: {plan.label} ✕
+                </button>
+              )}
+              {source !== null && (
+                <button
+                  type="button"
+                  className="button ghost"
+                  onClick={() => setSource(null)}
+                  title="Show every source"
+                  style={{ fontSize: 12, padding: "4px 10px", borderRadius: 999 }}
+                >
+                  Heard from: {sourceLabel(source)} ✕
                 </button>
               )}
               <span style={{ fontSize: 12, color: UI.muted, marginLeft: "auto" }}>
